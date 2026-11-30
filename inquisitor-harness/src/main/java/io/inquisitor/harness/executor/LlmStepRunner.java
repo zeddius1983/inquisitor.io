@@ -91,11 +91,17 @@ public class LlmStepRunner implements StepRunner {
         }
         val elapsed = Duration.ofNanos(System.nanoTime() - startedNanos);
         StepVerdict resolved;
-        if (verdict != null) {
-            resolved = verdict;
-        } else {
+        if (verdict == null) {
             resolved = new StepVerdict(Outcome.FAIL, "The model did not return a verdict.", List.of());
             synthetic = true;
+        } else if (verdict.outcome() == null) {
+            // The response parsed, but the model omitted (or nulled) the outcome. Treat it like
+            // a missing verdict so callbacks and callers never see a null outcome.
+            resolved = new StepVerdict(Outcome.FAIL,
+                    "The model returned a verdict without an outcome.", verdict.evidence());
+            synthetic = true;
+        } else {
+            resolved = verdict;
         }
 
         val run = new StepRun(resolved, List.copyOf(ledger), elapsed, synthetic);

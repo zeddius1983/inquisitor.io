@@ -73,6 +73,34 @@ class LlmStepRunnerTest {
     }
 
     @Test
+    void verdictWithoutOutcomeBecomesSyntheticFailure() {
+        val logger = new RecordingLlmLogger();
+
+        val run = runner(new StubChatModel(response("""
+                {"reasoning":"looked fine","evidence":["stub"]}
+                """)), logger).run(request());
+
+        assertThat(run.synthetic()).isTrue();
+        assertThat(run.verdict().outcome()).isEqualTo(Outcome.FAIL);
+        assertThat(run.verdict().reasoning())
+                .isEqualTo("The model returned a verdict without an outcome.");
+        assertThat(run.verdict().evidence()).containsExactly("stub");
+        assertThat(logger.events).containsExactly("started:Step", "completed:FAIL");
+    }
+
+    @Test
+    void verdictWithNullReasoningAndEvidenceIsNormalized() {
+        val run = runner(new StubChatModel(response("""
+                {"outcome":"PASS","reasoning":null,"evidence":null}
+                """)), LlmStepRunnerCallback.NO_OP).run(request());
+
+        assertThat(run.synthetic()).isFalse();
+        assertThat(run.verdict().outcome()).isEqualTo(Outcome.PASS);
+        assertThat(run.verdict().reasoning()).isEmpty();
+        assertThat(run.verdict().evidence()).isEmpty();
+    }
+
+    @Test
     void callbackCompositionInvokesCallbacksInOrderAndStopsOnFailure() {
         val events = new java.util.ArrayList<String>();
         val first = new OrderedLlmCallback("first", events, false);

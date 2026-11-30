@@ -18,18 +18,28 @@ package io.inquisitor.harness.model;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * The LLM's structured judgement for a step: the {@link Outcome}, its reasoning,
  * and the tool responses it relied on as evidence.
  *
- * @param outcome   PASS or FAIL
+ * <p>Instances are deserialized from model output, so {@code outcome} may be
+ * {@code null} when the model omits it; {@code LlmStepRunner} replaces such a verdict
+ * with a synthetic FAIL before it reaches callers. A missing {@code reasoning} or
+ * {@code evidence} is normalized to an empty value.
+ *
+ * @param outcome   PASS or FAIL; {@code null} only for a raw, unvalidated model response
  * @param reasoning a short explanation of the verdict
  * @param evidence  references to the tool responses that justify it
  */
-public record StepVerdict(Outcome outcome, String reasoning, List<String> evidence) {
+public record StepVerdict(@Nullable Outcome outcome, String reasoning, List<String> evidence) {
 
-    public StepVerdict {
-        evidence = List.copyOf(evidence);
+    public StepVerdict(@Nullable Outcome outcome, @Nullable String reasoning,
+            @Nullable List<String> evidence) {
+        this.outcome = outcome;
+        this.reasoning = reasoning == null ? "" : reasoning;
+        this.evidence = evidence == null ? List.of() : List.copyOf(evidence);
     }
 
     public boolean passed() {
