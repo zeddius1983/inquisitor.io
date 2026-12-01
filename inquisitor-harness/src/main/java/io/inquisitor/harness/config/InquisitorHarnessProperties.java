@@ -36,13 +36,15 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param datasources extra JDBC datasources, keyed by the name a scenario refers to
  * @param logging     harness logging presentation settings
  * @param sql         SQL tool settings
+ * @param memory      scenario chat-memory settings
  */
 @ConfigurationProperties("inquisitor.harness")
 public record InquisitorHarnessProperties(
         Map<String, Target> targets,
         Map<String, Datasource> datasources,
         Logging logging,
-        Sql sql) {
+        Sql sql,
+        Memory memory) {
 
     @ConstructorBinding
     public InquisitorHarnessProperties {
@@ -50,6 +52,23 @@ public record InquisitorHarnessProperties(
         datasources = datasources == null ? Map.of() : Map.copyOf(datasources);
         logging = logging == null ? new Logging(HarnessLoggingFormat.PLAIN) : logging;
         sql = sql == null ? new Sql(List.of()) : sql;
+        memory = memory == null ? new Memory(Memory.DEFAULT_MAX_MESSAGES) : memory;
+    }
+
+    /**
+     * Creates properties with the default memory settings, for source compatibility.
+     *
+     * @param targets     extra HTTP targets, keyed by name
+     * @param datasources extra JDBC datasources, keyed by name
+     * @param logging     harness logging presentation settings
+     * @param sql         SQL tool settings
+     */
+    public InquisitorHarnessProperties(
+            Map<String, Target> targets,
+            Map<String, Datasource> datasources,
+            Logging logging,
+            Sql sql) {
+        this(targets, datasources, logging, sql, null);
     }
 
     /**
@@ -95,6 +114,30 @@ public record InquisitorHarnessProperties(
             scriptLocations = scriptLocations == null || scriptLocations.isEmpty()
                     ? List.of(DEFAULT_SCRIPT_LOCATION)
                     : List.copyOf(scriptLocations);
+        }
+    }
+
+    /**
+     * Scenario chat-memory settings. All steps of a scenario share one conversation;
+     * it records each step's message, every tool call and tool response, and the
+     * verdict, so later steps see the real responses of earlier ones.
+     *
+     * @param maxMessages how many of the most recent messages the conversation keeps;
+     *                    defaults to {@value #DEFAULT_MAX_MESSAGES}. A step stores at
+     *                    least three messages (step, verdict, plus a call and response
+     *                    per tool call), so a low limit drops the start of a long
+     *                    scenario — including the scenario description sent with step 1
+     */
+    public record Memory(@DefaultValue("200") int maxMessages) {
+
+        /** The default {@link #maxMessages()}. */
+        public static final int DEFAULT_MAX_MESSAGES = 200;
+
+        public Memory {
+            if (maxMessages <= 0) {
+                throw new IllegalArgumentException(
+                        "inquisitor.harness.memory.max-messages must be positive: " + maxMessages);
+            }
         }
     }
 
