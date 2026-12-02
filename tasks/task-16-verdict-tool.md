@@ -1,6 +1,6 @@
 # Task 16 — Verdict as a tool (`submitVerdict`)
 
-> Status: **🔨 implemented (steps 1–6, 8); measurement (step 7) pending.** Prototype
+> Status: **🔨 implemented and measured (steps 1–8); fault-detection check pending.** Prototype
 > behind a property; the default stays structured output until measurements justify
 > a switch. A runaway tool loop is handled separately in
 > [task 17](task-17-step-loop-limit.md).
@@ -144,6 +144,27 @@ Metrics:
 
 Then run `FaultDetectionTests` / `FaultDetectionSuiteTest` in the best
 configuration to confirm that bug detection doesn't regress.
+
+### Results (2026-12-02)
+
+Actor Qwen3.8-27B (temp 0.8), judge Bolt-74B (thinking off), `ExplicitScenarioSuiteTest`,
+two runs per configuration, run with `--no-configuration-cache` (the configuration cache
+freezes the test JVM's environment, which silently kept the first attempt in
+structured-output mode).
+
+| | Baseline `structured-output` | `tool` + `auto` | `tool` + `required` |
+|---|---|---|---|
+| Repeated tool calls (writes), per run | 5 (2) / 3 (2) + a 68-turn loop | 0 / 0 | 0 / 0 |
+| Steps without a proper verdict | 0 / 1 | 0 / 0 | 0 / 0 |
+| Zero-call steps (incl. verdict-only first reply) | 0 / 0 | 0 / 0 | 0 / 0 |
+| Plain-text replies | n/a | 0 of 188 turns | 0 of 188 turns |
+| Several verdicts in a step | n/a | 0 | 0 |
+| Failed tests (all caused by the actor) | 1 / 2 | 0 / 0 | 0 / 0 |
+| Judge: grounded | n/a (judge thinking on) | 38/38, 38/38 | 38/38, 38/38 |
+| Model time per run | 802 s / 1,027 s | 545 s / 529 s | 551 s / 551 s |
+
+`tool` mode removed the copy-the-previous-reply failure in all four runs; `required`
+adds nothing over `auto` on this model and costs nothing either.
 
 **Success:** repeated writes and missing outcomes drop to (nearly) 0 in at least one
 `tool` configuration, with no regression in zero-call steps, fault detection or
