@@ -37,6 +37,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param logging     harness logging presentation settings
  * @param sql         SQL tool settings
  * @param memory      scenario chat-memory settings
+ * @param verdict     how the actor model reports a step's verdict
  */
 @ConfigurationProperties("inquisitor.harness")
 public record InquisitorHarnessProperties(
@@ -44,7 +45,8 @@ public record InquisitorHarnessProperties(
         Map<String, Datasource> datasources,
         Logging logging,
         Sql sql,
-        Memory memory) {
+        Memory memory,
+        Verdict verdict) {
 
     @ConstructorBinding
     public InquisitorHarnessProperties {
@@ -53,6 +55,25 @@ public record InquisitorHarnessProperties(
         logging = logging == null ? new Logging(HarnessLoggingFormat.PLAIN) : logging;
         sql = sql == null ? new Sql(List.of()) : sql;
         memory = memory == null ? new Memory(Memory.DEFAULT_MAX_MESSAGES) : memory;
+        verdict = verdict == null ? new Verdict(null, null) : verdict;
+    }
+
+    /**
+     * Creates properties with the default verdict settings, for source compatibility.
+     *
+     * @param targets     extra HTTP targets, keyed by name
+     * @param datasources extra JDBC datasources, keyed by name
+     * @param logging     harness logging presentation settings
+     * @param sql         SQL tool settings
+     * @param memory      scenario chat-memory settings
+     */
+    public InquisitorHarnessProperties(
+            Map<String, Target> targets,
+            Map<String, Datasource> datasources,
+            Logging logging,
+            Sql sql,
+            Memory memory) {
+        this(targets, datasources, logging, sql, memory, null);
     }
 
     /**
@@ -68,7 +89,7 @@ public record InquisitorHarnessProperties(
             Map<String, Datasource> datasources,
             Logging logging,
             Sql sql) {
-        this(targets, datasources, logging, sql, null);
+        this(targets, datasources, logging, sql, null, null);
     }
 
     /**
@@ -138,6 +159,26 @@ public record InquisitorHarnessProperties(
                 throw new IllegalArgumentException(
                         "inquisitor.harness.memory.max-messages must be positive: " + maxMessages);
             }
+        }
+    }
+
+    /**
+     * How the actor model reports a step's verdict.
+     *
+     * @param mode       {@code structured-output} (default): the step ends with a JSON
+     *                   verdict in plain text; {@code tool}: the step ends with a call to
+     *                   the {@code submitVerdict} tool, so every turn of a step is a tool call
+     * @param toolChoice in {@code tool} mode, the {@code tool_choice} sent with each model
+     *                   call: {@code auto} (default) or {@code required}, which forbids
+     *                   plain-text replies. Applied only for OpenAI-compatible chat models
+     */
+    public record Verdict(VerdictMode mode, VerdictToolChoice toolChoice) {
+
+        public Verdict(
+                @DefaultValue("structured-output") @Nullable VerdictMode mode,
+                @DefaultValue("auto") @Nullable VerdictToolChoice toolChoice) {
+            this.mode = mode == null ? VerdictMode.STRUCTURED_OUTPUT : mode;
+            this.toolChoice = toolChoice == null ? VerdictToolChoice.AUTO : toolChoice;
         }
     }
 

@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Measure the actor model's behaviour in one evaluate run from llmctl debug logs.
+
+llmctl's relay records every chat/completions request and reply to
+~/.local/state/llmctl/logs/session-*.debug.jsonl when its debug session is enabled.
+This script reads them for a time window (one evaluate run), keeps the actor's calls
+(by model name), groups them into scenario steps (a step starts at a request whose
+last message is a user message) and reports:
+
+  - zero-call steps:      the step's first reply already has no tool call
+  - repeated tool calls:  a tool call identical to the one just answered (reads/writes)
+  - intent mismatches:    the reasoning says it will call a tool, the reply has none
+  - argument naming:      real parameter names vs arg0..argN
+  - malformed arguments:  tool-call arguments that are not a JSON object
+  - prompt/completion tokens and model time
+
+Usage:
+  start=$(date +%s%3N); ./gradlew :inquisitor-demo:evaluate ...; end=$(date +%s%3N)
+  python3 -I scripts/analyze-actor-traffic.py "$start" "$end" [model-substring] [logs-dir]
+
+model-substring defaults to "Qwen"; logs-dir to ~/.local/state/llmctl/logs.
+Tied to llmctl's log format: request records carry `body` (the request JSON), reply
+records carry `reply` with `reasoning`, `content`, `tool_calls`, `finish` and token counts.
+"""
+import glob
+import json
+import os
+import re
+import sys
+from collections import Counter
+
+start_ms, end_ms = int(sys.argv[1]), int(sys.argv[2])
+model_sub = sys.argv[3] if len(sys.argv) > 3 else "Qwen"
+logs = sys.argv[4] if len(sys.argv) > 4 else os.path.expanduser("~/.local/state/llmctl/logs")
+
+INTENT = re.compile(r"\b(need(s)? (to )?call|let'?s do|i'?ll call|let me call|i will call|"
+                    r"call the (http|sql)|need to (send|issue|make|run|query|fetch|post|get))", re.I)
+WRITE = re.compile(r'"(POST|PUT|PATCH|DELETE)"')
+
+pairs = {}
+for path in glob.glob(os.path.join(logs, "session-*.debug.jsonl")):
+    with open(path) as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            key = (path, r.get("id"))
+            pairs.setdefault(key, {})[r["kind"]] = r
+
+calls = []
+for (path, rid), p in pairs.items():
+    req, rep = p.get("request"), p.get("reply")
+    if not req or not rep:
+        continue
+    if not (start_ms <= req.get("at_ms", 0) <= end_ms):
+        continue
+    if model_sub not in (req["body"].get("model") or ""):
+        continue
+    calls.append((req["at_ms"], req, rep))
+calls.sort(key=lambda c: c[0])
+
+steps, current = [], None
+for at, req, rep in calls:
+    msgs = req["body"]["messages"]
+    if msgs[-1]["role"] == "user":
+        current = {"title": msgs[-1]["content"], "turns": []}
+        steps.append(current)
+    if current is not None:
+        current["turns"].append((req, rep))
+
+
+def step_title(text):
+    m = re.search(r"^Step \d+: (.*)$", text, re.M)
+    return (m.group(1) if m else text.splitlines()[0])[:70]
+
+
+def tcs(rep):
+    return (rep.get("reply") or {}).get("tool_calls") or []
+
+
+zero_call, repeats, mismatches, malformed = [], [], [], []
+arg_names = Counter()
+prompt_tok = compl_tok = elapsed = 0
+tool_turns = 0
+for s in steps:
+    first_rep = s["turns"][0][1]
+    if not tcs(first_rep):
+        zero_call.append(step_title(s["title"]))
+    for req, rep in s["turns"]:
+        body = rep.get("reply") or {}
+        prompt_tok += body.get("prompt_tokens") or 0
+        compl_tok += body.get("completion_tokens") or 0
+        elapsed += rep.get("elapsed_ms") or 0
+        calls_now = tcs(rep)
+        reasoning = body.get("reasoning") or ""
+        if calls_now:
+            tool_turns += 1
+            for c in calls_now:
+                try:
+                    a = json.loads(c["arguments"])
+                    if not isinstance(a, dict):
+                        raise ValueError
+                    for k in a:
+                        arg_names["argN" if re.fullmatch(r"arg\d+", k) else "named"] += 1
+                except (ValueError, TypeError):
+                    malformed.append((step_title(s["title"]), c["arguments"][:80]))
+            msgs = req["body"]["messages"]
+            prev = [m for m in msgs if m["role"] == "assistant" and m.get("tool_calls")]
+            if msgs[-1]["role"] == "tool" and prev:
+                before = [(c["function"]["name"], c["function"]["arguments"]) for c in prev[-1]["tool_calls"]]
+                now = [(c["name"], c["arguments"]) for c in calls_now]
+                if before == now:
+                    kind = "write" if any(WRITE.search(a) for _, a in now) else "read"
+                    repeats.append((step_title(s["title"]), kind, reasoning[:110].replace("\n", " ")))
+        elif INTENT.search(reasoning):
+            mismatches.append((step_title(s["title"]), reasoning[:110].replace("\n", " ")))
+
+print(f"model calls: {len(calls)}   steps: {len(steps)}   turns ending in tool calls: {tool_turns}")
+print(f"tokens: prompt {prompt_tok:,}  completion {compl_tok:,}   model time: {elapsed / 1000:.0f} s")
+print(f"tool-argument names: {dict(arg_names)}")
+print(f"\nzero-call steps ({len(zero_call)}):")
+for t in zero_call:
+    print("  -", t)
+print(f"\nrepeated tool calls ({len(repeats)}):")
+for t, kind, r in repeats:
+    print(f"  - [{kind}] {t}\n      reasoning: {r}")
+print(f"\nreasoning says 'call a tool', reply has none ({len(mismatches)}):")
+for t, r in mismatches:
+    print(f"  - {t}\n      reasoning: {r}")
+print(f"\nmalformed tool arguments ({len(malformed)}):")
+for t, a in malformed:
+    print(f"  - {t}: {a}")

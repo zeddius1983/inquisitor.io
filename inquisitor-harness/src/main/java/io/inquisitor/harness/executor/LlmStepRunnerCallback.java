@@ -40,6 +40,15 @@ public interface LlmStepRunnerCallback {
     void stepCompleted(StepRequest request, StepRun run);
 
     /**
+     * Invoked in verdict-tool mode when the model submitted more than one verdict in a
+     * step; the last one counts. Does nothing by default.
+     *
+     * @param count how many verdicts the model submitted
+     */
+    default void verdictSubmittedMoreThanOnce(StepRequest request, int count) {
+    }
+
+    /**
      * Returns a callback that invokes this callback followed by {@code after} for each
      * lifecycle event. If this callback throws, {@code after} is not invoked.
      */
@@ -63,6 +72,12 @@ public interface LlmStepRunnerCallback {
             public void stepCompleted(StepRequest request, StepRun run) {
                 before.stepCompleted(request, run);
                 after.stepCompleted(request, run);
+            }
+
+            @Override
+            public void verdictSubmittedMoreThanOnce(StepRequest request, int count) {
+                before.verdictSubmittedMoreThanOnce(request, count);
+                after.verdictSubmittedMoreThanOnce(request, count);
             }
         };
     }

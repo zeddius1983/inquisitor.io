@@ -143,6 +143,27 @@ response for each tool call. Raise the limit for long scenarios, or the start of
 conversation — including the scenario description, which is sent with step 1 — drops
 out of the window.
 
+## Verdict mode (experimental)
+
+By default the model ends each step with a JSON verdict in plain text. In `tool` mode
+it ends the step by calling a `submitVerdict` tool instead, so every turn of a step
+is a tool call and finishing is just a choice of tool. This targets models that
+answer in the wrong form, e.g. repeating their previous tool call when they mean to
+finish, or leaving out the outcome:
+
+```yaml
+inquisitor:
+  harness:
+    verdict:
+      mode: tool          # structured-output (default) | tool
+      tool-choice: auto   # auto (default) | required — no plain-text replies at all
+```
+
+On OpenAI-compatible models, `tool` mode also asks for one tool call per turn, and
+`tool-choice: required` sends `tool_choice: "required"`. If the model submits several
+verdicts in a step, the last one counts; if it ends without one, its text is parsed
+as a verdict when possible, otherwise the step fails.
+
 ## Harness logging
 
 Choose plain text (the default) or marker-tagged Markdown narration:

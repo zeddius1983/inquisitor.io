@@ -55,6 +55,15 @@ public class MarkdownLlmLogger implements LlmLoggerCallback {
     }
 
     @Override
+    public void verdictSubmittedMoreThanOnce(StepRequest request, int count) {
+        val scenario = request.scenario();
+        val step = request.step();
+        log.info(MarkdownLogSupport.marker(), MarkdownLogSupport.block("""
+                > **Several verdicts — step %d/%d:** the model submitted %d verdicts; the last one counts.
+                """.formatted(step.index(), scenario.steps().size(), count)));
+    }
+
+    @Override
     public void stepCompleted(StepRequest request, StepRun run) {
         val breadcrumb = breadcrumb(request, run.verdict().outcome().name(),
                 "⧖ " + LogDurationFormatter.format(run.elapsed()));

@@ -28,6 +28,13 @@ public final class TraceKeys {
      */
     public static final String LEDGER = "inquisitor.toolCallLedger";
 
+    /**
+     * Holds the per-step {@link VerdictSubmissions} that the verdict tool
+     * ({@link SubmitVerdictTool}) records into. Installed by the runner only in
+     * verdict-tool mode (a fresh instance per step).
+     */
+    public static final String VERDICTS = "inquisitor.verdictSubmissions";
+
     private TraceKeys() {
     }
 }

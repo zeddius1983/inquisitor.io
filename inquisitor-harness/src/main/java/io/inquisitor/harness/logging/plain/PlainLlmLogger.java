@@ -44,6 +44,14 @@ public class PlainLlmLogger implements LlmLoggerCallback {
     }
 
     @Override
+    public void verdictSubmittedMoreThanOnce(StepRequest request, int count) {
+        val scenario = request.scenario();
+        val step = request.step();
+        log.debug("[{}] step {}/{} — the model submitted {} verdicts; the last one counts",
+                scenario.name(), step.index(), scenario.steps().size(), count);
+    }
+
+    @Override
     public void stepCompleted(StepRequest request, StepRun run) {
         val scenario = request.scenario();
         val step = request.step();

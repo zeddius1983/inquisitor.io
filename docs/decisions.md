@@ -53,6 +53,16 @@ see [roadmap.md](roadmap.md); for stable repo context see
   AI's default), later steps saw only the model's own verdicts, which taught open
   models to answer from those instead of calling tools. The window size is
   `inquisitor.harness.memory.max-messages` (default 200).
+- **Verdict as a tool, opt-in (`inquisitor.harness.verdict.mode=tool`).** Debug logs
+  of Qwen3.8-27B showed its remaining failures were in the *form* of its output, not
+  its reasoning: after deciding a step was done, it repeated its previous tool call
+  (duplicate writes, and once a 68-turn loop) or left `outcome` out of its JSON
+  verdict. In `tool` mode a step ends with a `submitVerdict` tool call
+  (`returnDirect`, `outcome` a required enum), so every turn has the same form. The
+  tool is added per request, not as a `ToolCallback` bean, so the evaluation judge
+  never sees it; the runner closes the verdict call in memory with a tool response
+  so the next step's request stays well-formed. Structured output stays the default
+  until measurements show `tool` mode is better.
 - **Named registries, no privileged default.** `HttpTargetRegistry` /
   `DataSourceRegistry` are allow-lists: a tool call that omits the name resolves
   only when exactly one entry is registered, else it must name one. The app under
