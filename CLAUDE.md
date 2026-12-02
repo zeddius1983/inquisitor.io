@@ -50,6 +50,9 @@ The root project is a `java-platform` BOM published as `inquisitor-bom`.
 - Library modules compile with `options.release = 21`. **`inquisitor-demo` is
   the exception**: it compiles with `release = 26` and `--enable-preview`
   (also passed to `test` and `bootRun`).
+- Every module compiles with `-parameters` (set in `inquisitor.java-conventions`).
+  Spring AI names `@Tool` parameters from it; without it the model sees
+  `arg0..argN`. `ToolSchemaTest` guards this.
 
 Common commands:
 

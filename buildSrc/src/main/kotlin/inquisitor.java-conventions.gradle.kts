@@ -12,6 +12,10 @@ java {
 
 tasks.withType<JavaCompile>().configureEach {
     options.release = 21
+    // Keep method parameter names in the bytecode. Spring AI reads them to name @Tool
+    // parameters in the JSON schema the model sees; without this flag they degrade to
+    // arg0..argN and the model can tell them apart only by their descriptions.
+    options.compilerArgs.add("-parameters")
 }
 
 tasks.withType<Test>().configureEach {
