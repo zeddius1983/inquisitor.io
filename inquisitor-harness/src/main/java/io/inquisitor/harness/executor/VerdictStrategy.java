@@ -24,7 +24,10 @@ import org.springframework.ai.chat.prompt.ChatOptions;
 /** How an {@link LlmStepRunner} obtains a step's verdict from the model. */
 public sealed interface VerdictStrategy {
 
-    /** The default: the step ends with a plain-text JSON verdict (structured output). */
+    /**
+     * The step ends with a plain-text JSON verdict (structured output). The default for a
+     * runner built without a strategy; the starter defaults to {@link VerdictTool}.
+     */
     VerdictStrategy STRUCTURED_OUTPUT = new StructuredOutput();
 
     /**

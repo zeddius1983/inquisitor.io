@@ -1,7 +1,8 @@
 # Task 16 — Verdict as a tool (`submitVerdict`)
 
-> Status: **✅ implemented and measured, including fault detection.** Opt-in; the
-> default stays `structured-output` (a default switch would be a separate change). Prototype
+> Status: **✅ implemented and measured, including fault detection.** After the
+> measurements, `tool` became the starter's default (decision 1 revised, 2026-12-02);
+> `structured-output` remains available. Prototype
 > behind a property; the default stays structured output until measurements justify
 > a switch. A runaway tool loop is handled separately in
 > [task 17](task-17-step-loop-limit.md).

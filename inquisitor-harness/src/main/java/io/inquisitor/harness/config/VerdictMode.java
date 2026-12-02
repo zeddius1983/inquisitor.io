@@ -21,6 +21,9 @@ public enum VerdictMode {
     /** The step ends with a plain-text JSON verdict in the format given in the prompt. */
     STRUCTURED_OUTPUT,
 
-    /** The step ends with a call to the verdict tool ({@code submitVerdict}). */
+    /**
+     * The step ends with a call to the verdict tool ({@code submitVerdict}). The starter's
+     * default ({@code inquisitor.harness.verdict.mode}).
+     */
     TOOL
 }

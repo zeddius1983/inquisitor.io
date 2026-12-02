@@ -57,7 +57,7 @@ import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
-/** Verdict-tool mode ({@code inquisitor.harness.verdict.mode=tool}) against a scripted model. */
+/** Verdict modes ({@code inquisitor.harness.verdict.mode}, {@code tool} by default) against a scripted model. */
 class VerdictToolModeTest {
 
     private static final Scenario SCENARIO = new Scenario("Scenario", "", List.of(
@@ -71,9 +71,22 @@ class VerdictToolModeTest {
                     .inputType(Probe.class).build());
 
     @Test
-    void defaultsToStructuredOutputWithTheStandardPrompt() {
-        val model = new ScriptedChatModel(text("{\"outcome\":\"PASS\",\"reasoning\":\"ok\",\"evidence\":[]}"));
+    void defaultsToToolMode() {
+        val model = new ScriptedChatModel(verdict("PASS", "ok", null));
         runner.withBean(ChatModel.class, () -> model).run(context -> {
+            val run = context.getBean(LlmStepRunner.class).run(request(0));
+
+            assertThat(run.verdict().outcome()).isEqualTo(Outcome.PASS);
+            assertThat(run.synthetic()).isFalse();
+            assertThat(model.systemPrompts.getFirst()).isEqualTo(HarnessSystemPrompt.TOOL_MODE_TEXT);
+            assertThat(model.toolNames.getFirst()).contains(SubmitVerdictTool.NAME);
+        });
+    }
+
+    @Test
+    void structuredOutputModeUsesTheStandardPrompt() {
+        val model = new ScriptedChatModel(text("{\"outcome\":\"PASS\",\"reasoning\":\"ok\",\"evidence\":[]}"));
+        structured(model).run(context -> {
             val run = context.getBean(LlmStepRunner.class).run(request(0));
 
             assertThat(run.verdict().outcome()).isEqualTo(Outcome.PASS);
@@ -203,7 +216,7 @@ class VerdictToolModeTest {
     void structuredOutputModeSendsNoVerdictToolOptions() {
         val observer = mock(LlmStepRunnerCallback.class);
         val model = new ScriptedChatModel(text("{\"outcome\":\"PASS\",\"reasoning\":\"ok\",\"evidence\":[]}"));
-        runner.withBean(ChatModel.class, () -> model)
+        structured(model)
                 .withBean("observer", LlmStepRunnerCallback.class, () -> observer)
                 .run(context -> {
                     context.getBean(LlmStepRunner.class).run(request(0));
@@ -211,6 +224,11 @@ class VerdictToolModeTest {
                     assertThat(model.options.getFirst().getParallelToolCalls()).isNull();
                     verify(observer, never()).verdictSubmittedMoreThanOnce(any(), any(Integer.class));
                 });
+    }
+
+    private ApplicationContextRunner structured(ChatModel model) {
+        return runner.withBean(ChatModel.class, () -> model)
+                .withPropertyValues("inquisitor.harness.verdict.mode=structured-output");
     }
 
     private ApplicationContextRunner tool(ChatModel model) {

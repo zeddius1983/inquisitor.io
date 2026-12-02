@@ -165,9 +165,10 @@ public record InquisitorHarnessProperties(
     /**
      * How the actor model reports a step's verdict.
      *
-     * @param mode       {@code structured-output} (default): the step ends with a JSON
-     *                   verdict in plain text; {@code tool}: the step ends with a call to
-     *                   the {@code submitVerdict} tool, so every turn of a step is a tool call
+     * @param mode       {@code tool} (default): the step ends with a call to the
+     *                   {@code submitVerdict} tool, so every turn of a step is a tool call;
+     *                   {@code structured-output}: the step ends with a JSON verdict in
+     *                   plain text
      * @param toolChoice in {@code tool} mode, the {@code tool_choice} sent with each model
      *                   call: {@code auto} (default) or {@code required}, which forbids
      *                   plain-text replies. Applied only for OpenAI-compatible chat models
@@ -175,9 +176,9 @@ public record InquisitorHarnessProperties(
     public record Verdict(VerdictMode mode, VerdictToolChoice toolChoice) {
 
         public Verdict(
-                @DefaultValue("structured-output") @Nullable VerdictMode mode,
+                @DefaultValue("tool") @Nullable VerdictMode mode,
                 @DefaultValue("auto") @Nullable VerdictToolChoice toolChoice) {
-            this.mode = mode == null ? VerdictMode.STRUCTURED_OUTPUT : mode;
+            this.mode = mode == null ? VerdictMode.TOOL : mode;
             this.toolChoice = toolChoice == null ? VerdictToolChoice.AUTO : toolChoice;
         }
     }

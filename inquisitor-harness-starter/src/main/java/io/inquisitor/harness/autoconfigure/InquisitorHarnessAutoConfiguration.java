@@ -311,7 +311,9 @@ public class InquisitorHarnessAutoConfiguration {
     static @Nullable Supplier<OpenAiChatOptions.Builder> verdictToolOptions(
             @Nullable ChatModel chatModel, VerdictToolChoice toolChoice) {
         if (chatModel == null || !(chatModel.getOptions() instanceof OpenAiChatOptions)) {
-            log.warn("Verdict-tool mode: the chat model is not OpenAI-compatible, so parallel tool "
+            // Tool mode is the default, so this is informational: it still works, and a verdict
+            // submitted alongside another call is handled (the last verdict counts).
+            log.info("Verdict-tool mode: the chat model is not OpenAI-compatible, so parallel tool "
                     + "calls stay enabled and tool-choice '{}' is not applied", toolChoice);
             return null;
         }

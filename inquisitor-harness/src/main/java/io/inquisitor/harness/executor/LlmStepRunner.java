@@ -50,9 +50,10 @@ import tools.jackson.core.JacksonException;
  *
  * <p>How the step's verdict is obtained depends on the {@link VerdictStrategy}:
  * <ul>
- *   <li>{@link VerdictStrategy.StructuredOutput} (default): the response is mapped
- *       straight onto {@link StepVerdict} via structured output.</li>
- *   <li>{@link VerdictStrategy.VerdictTool}: the step ends with a call to the
+ *   <li>{@link VerdictStrategy.StructuredOutput} (the default for the constructors
+ *       without a strategy): the response is mapped straight onto {@link StepVerdict}
+ *       via structured output.</li>
+ *   <li>{@link VerdictStrategy.VerdictTool} (the starter's default): the step ends with a call to the
  *       {@link SubmitVerdictTool verdict tool}, added to each step's request. The last
  *       verdict submitted counts. If the model ends with plain text instead, it is parsed
  *       as a verdict if possible, otherwise the step is a synthetic FAIL.</li>
