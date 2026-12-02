@@ -55,6 +55,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
@@ -91,6 +92,12 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 @ConditionalOnClass(ChatClient.class)
 @EnableConfigurationProperties(InquisitorHarnessProperties.class)
 public class InquisitorHarnessAutoConfiguration {
+
+    /**
+     * Order of the harness's {@link MessageChatMemoryAdvisor}: after Spring AI's
+     * {@link ToolCallingAdvisor}, so chat memory records each tool call and response.
+     */
+    public static final int MEMORY_ADVISOR_ORDER = ToolCallingAdvisor.DEFAULT_ORDER + 100;
 
     @Bean
     @ConditionalOnMissingBean
@@ -139,8 +146,10 @@ public class InquisitorHarnessAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    ChatMemory inquisitorChatMemory() {
-        return MessageWindowChatMemory.builder().build();
+    ChatMemory inquisitorChatMemory(InquisitorHarnessProperties properties) {
+        return MessageWindowChatMemory.builder()
+                .maxMessages(properties.memory().maxMessages())
+                .build();
     }
 
     @Bean
@@ -238,8 +247,18 @@ public class InquisitorHarnessAutoConfiguration {
         // Built-in advisors first, then any contributed by the context (e.g. the optional
         // OpenAPI-discovery plugin's OpenApiAdvisor), in Advisor#getOrder() order. With no
         // extra advisor beans this is identical to the chat-memory + logging defaults.
+        //
+        // The memory advisor is ordered inside the tool-calling loop (after Spring AI's
+        // auto-registered ToolCallingAdvisor), not around it. Around it, memory would see
+        // only the step's user message and the final verdict, so a later step would never
+        // see an earlier step's tool calls or responses — only the model's own verdicts,
+        // which nudges it to answer from those instead of calling tools. Inside the loop,
+        // memory records every iteration, and Spring AI turns off the tool advisor's own
+        // history in favour of it.
         val advisorList = new ArrayList<Advisor>(List.of(
-                MessageChatMemoryAdvisor.builder(chatMemory).build(),
+                MessageChatMemoryAdvisor.builder(chatMemory)
+                        .order(MEMORY_ADVISOR_ORDER)
+                        .build(),
                 new ModelMetadataAdvisor(ModelRole.ACTOR, models),
                 // Logs each request/response (incl. tool-call round-trips) at DEBUG
                 // under org.springframework.ai — silent unless that logger is enabled.

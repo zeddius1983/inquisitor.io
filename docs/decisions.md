@@ -47,7 +47,12 @@ see [roadmap.md](roadmap.md); for stable repo context see
   `ChatClient` call; all steps in a scenario share a `conversationId` backed by
   `MessageChatMemoryAdvisor`, so an id created in step 1 flows to later steps
   without templating or regex. A scenario with no `## Step` headings collapses to
-  one implicit step.
+  one implicit step. The memory advisor is ordered *inside* Spring AI's tool-calling
+  loop (after `ToolCallingAdvisor`), so memory records every tool call and tool
+  response, not just each step's message and verdict. Ordered around the loop (Spring
+  AI's default), later steps saw only the model's own verdicts, which taught open
+  models to answer from those instead of calling tools. The window size is
+  `inquisitor.harness.memory.max-messages` (default 200).
 - **Named registries, no privileged default.** `HttpTargetRegistry` /
   `DataSourceRegistry` are allow-lists: a tool call that omits the name resolves
   only when exactly one entry is registered, else it must name one. The app under

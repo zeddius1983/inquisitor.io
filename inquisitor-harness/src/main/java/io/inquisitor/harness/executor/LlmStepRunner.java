@@ -35,8 +35,9 @@ import tools.jackson.core.JacksonException;
  * {@link StepRunner} backed by a Spring AI {@link ChatClient}.
  *
  * <p>Each step is sent as a user message scoped to the scenario's conversation id, so
- * the configured {@code MessageChatMemoryAdvisor} replays prior steps (and their tool
- * results) into context. The response is mapped straight onto {@link StepVerdict} via
+ * the configured {@code MessageChatMemoryAdvisor} replays prior steps into context —
+ * including their tool calls and tool responses, provided the memory advisor is ordered
+ * inside the tool-calling loop (the starter does this). The response is mapped straight onto {@link StepVerdict} via
  * structured output.
  *
  * <p>A fresh tool-call ledger is threaded into every call through Spring AI's

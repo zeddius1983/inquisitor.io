@@ -3,6 +3,7 @@
 # Eclipse / Eclipse JDT language server
 .project
 .classpath
+.factorypath
 .settings/
 bin/
 

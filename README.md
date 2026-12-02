@@ -124,6 +124,25 @@ explicitly with `@Scenario("classpath:scenarios/custom.md")`.
 Scenario suites are gated by `@RequiresLlm` so they only run when a model is
 switched on — see [Building](#building) for the `INQUISITOR_LLM_IT` gate.
 
+## Chat memory
+
+All steps of a scenario share one conversation. The memory records each step's
+message, every tool call and tool response, and the verdict, so a later step can
+reuse ids and compare against the real responses of earlier steps. The window keeps
+the most recent messages:
+
+```yaml
+inquisitor:
+  harness:
+    memory:
+      max-messages: 200 # default
+```
+
+A step takes at least three messages: the step, the verdict, and a call plus a
+response for each tool call. Raise the limit for long scenarios, or the start of the
+conversation — including the scenario description, which is sent with step 1 — drops
+out of the window.
+
 ## Harness logging
 
 Choose plain text (the default) or marker-tagged Markdown narration:

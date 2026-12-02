@@ -20,7 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 import javax.sql.DataSource;
 
@@ -55,8 +57,20 @@ import io.inquisitor.harness.tool.SqlTool;
 import lombok.val;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -231,5 +245,75 @@ class InquisitorHarnessAutoConfigurationTest {
             assertThat(context).hasSingleBean(ScenarioExecutionCallback.class);
             assertThat(context).hasSingleBean(ScenarioExecutor.class);
         });
+    }
+
+    @Test
+    void chatMemoryWindowDefaultsAndIsConfigurable() {
+        runner.withBean(ChatModel.class, () -> mock(ChatModel.class)).run(context ->
+                assertThat(ReflectionTestUtils.getField(context.getBean(ChatMemory.class), "maxMessages"))
+                        .isEqualTo(InquisitorHarnessProperties.Memory.DEFAULT_MAX_MESSAGES));
+        runner.withBean(ChatModel.class, () -> mock(ChatModel.class))
+                .withPropertyValues("inquisitor.harness.memory.max-messages=42")
+                .run(context -> assertThat(context.getBean(ChatMemory.class))
+                        .isInstanceOf(MessageWindowChatMemory.class)
+                        .extracting("maxMessages").isEqualTo(42));
+    }
+
+    @Test
+    void laterStepsSeeEarlierStepsToolCallsAndResponses() {
+        val model = new ToolCallingFakeModel();
+        Function<Probe, String> probe = ignored -> "{\"balance\": 750}";
+
+        runner.withBean(ChatModel.class, () -> model)
+                .withBean("probeTool", ToolCallback.class, () -> FunctionToolCallback
+                        .builder("probe", probe).inputType(Probe.class).build())
+                .run(context -> {
+                    val stepRunner = context.getBean(LlmStepRunner.class);
+                    val scenario = new Scenario("Scenario", "", List.of(
+                            new Step(1, "Read", "Read the balance"),
+                            new Step(2, "Read again", "Read the balance again")), null);
+
+                    for (val step : scenario.steps()) {
+                        assertThat(stepRunner.run(StepRequest.of("conversation", scenario, step))
+                                .verdict().passed()).isTrue();
+                    }
+
+                    // Step 2's first model call carries step 1's whole exchange, tool
+                    // call and response included — not just step 1's verdict.
+                    assertThat(model.prompts.get(2)).containsExactly(
+                            MessageType.SYSTEM,
+                            MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT,
+                            MessageType.USER);
+                    assertThat(context.getBean(ChatMemory.class).get("conversation"))
+                            .extracting(Message::getMessageType)
+                            .containsExactly(
+                                    MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT,
+                                    MessageType.USER, MessageType.ASSISTANT, MessageType.TOOL, MessageType.ASSISTANT);
+                });
+    }
+
+    record Probe(String query) {
+    }
+
+    /** Calls the {@code probe} tool once per step, then returns a PASS verdict. */
+    static final class ToolCallingFakeModel implements ChatModel {
+
+        final List<List<MessageType>> prompts = new ArrayList<>();
+
+        @Override
+        public ChatResponse call(Prompt prompt) {
+            val messages = prompt.getInstructions();
+            prompts.add(messages.stream().map(Message::getMessageType).toList());
+            val output = messages.getLast() instanceof ToolResponseMessage
+                    ? new AssistantMessage("{\"outcome\":\"PASS\",\"reasoning\":\"ok\",\"evidence\":[]}")
+                    : AssistantMessage.builder().content("").toolCalls(List.of(new AssistantMessage.ToolCall(
+                            "call-" + prompts.size(), "function", "probe", "{\"query\":\"balance\"}"))).build();
+            return new ChatResponse(List.of(new Generation(output)));
+        }
+
+        @Override
+        public ChatOptions getOptions() {
+            return ToolCallingChatOptions.builder().build();
+        }
     }
 }
