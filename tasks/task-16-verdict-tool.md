@@ -1,6 +1,7 @@
 # Task 16 — Verdict as a tool (`submitVerdict`)
 
-> Status: **🔨 implemented and measured (steps 1–8); fault-detection check pending.** Prototype
+> Status: **✅ implemented and measured, including fault detection.** Opt-in; the
+> default stays `structured-output` (a default switch would be a separate change). Prototype
 > behind a property; the default stays structured output until measurements justify
 > a switch. A runaway tool loop is handled separately in
 > [task 17](task-17-step-loop-limit.md).
@@ -165,6 +166,28 @@ structured-output mode).
 
 `tool` mode removed the copy-the-previous-reply failure in all four runs; `required`
 adds nothing over `auto` on this model and costs nothing either.
+
+### Fault detection (2026-12-02)
+
+`FaultDetectionSuiteTest` (fails anywhere) and `FaultDetectionTests` (fails at the
+exact step), each with the three seeded bugs, two runs per mode (`tool` with
+`tool-choice=auto`). All 8 jobs passed (12/12 bug detections per mode), but the
+quality of the detections differs:
+
+| | `structured-output` | `tool` + `auto` |
+|---|---|---|
+| Bugs caught by a real FAIL verdict | 11 of 12 | **12 of 12** |
+| Bugs "caught" by a synthetic FAIL | 1 (`WRONG_CURRENCY`: the actor said "Verdict: FAIL" but re-sent the same SQL query 72 times until the 16k context filled) | 0 |
+| Repeated tool calls | 75 (incl. 2 duplicate transfers; one detection rested on a balance distorted by its own duplicate) | 1 (a read) |
+| Actor model calls (4 jobs) | 160 | 80 |
+
+Tool mode does not weaken bug detection; it removes detections that only happened
+through a loop or a corrupted state.
+
+Side finding: the structured-output JSON schema sent to the model lists only
+`evidence` and `reasoning` as required. `outcome` is optional because
+`StepVerdict.outcome` is `@Nullable` (#26), which likely explains the earlier
+verdicts without an outcome. Fix separately.
 
 **Success:** repeated writes and missing outcomes drop to (nearly) 0 in at least one
 `tool` configuration, with no regression in zero-call steps, fault detection or
