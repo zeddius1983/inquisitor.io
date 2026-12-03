@@ -190,6 +190,47 @@ Side finding: the structured-output JSON schema sent to the model lists only
 `StepVerdict.outcome` is `@Nullable` (#26), which likely explains the earlier
 verdicts without an outcome. Fix separately.
 
+### Second actor: Nemotron (2026-12-03)
+
+Models swapped: actor Nemotron-3.5-Bolt-74B-A9B (MoE, Q3_K_XL, llama.cpp default
+sampling), judge Qwen3.8-27B (`--reasoning off`). The code was this branch plus #33
+(`outcome` required in the structured schema), with `--no-configuration-cache`.
+
+`ExplicitScenarioSuiteTest`, two runs per mode:
+
+| | `structured-output` | `tool` + `auto` |
+|---|---|---|
+| Zero-call steps (verdict without any tool call) | 5 / 10 | 0 / 0 |
+| …of which the reasoning planned the call ("I need to make two GET requests") | 3 / 6 | 0 / 0 |
+| Repeated tool calls | 0 / 0 | 0 / 0 |
+| Failed tests | 1 (empty reply) / 0 | 0 / 0 |
+| Judge: grounded | 30 of 34 / 28 of 38 | 38/38, 38/38 |
+| Model time per run | 337 s / 335 s | 298 s / 293 s |
+
+Nemotron fails the opposite way to Qwen: it ends the step with a verdict when its
+reasoning says to call a tool. Structured run 2 was a green build in which 10 of 38
+steps passed without any tool call; only the judge flagged them.
+
+Fault detection, both suites, two runs per mode (8 jobs):
+
+| | `structured-output` | `tool` + `auto` |
+|---|---|---|
+| Bugs caught | **10 of 12**: `TRANSFER_CREDIT_DROPPED` missed twice | **12 of 12**, each by a real FAIL at the expected step |
+| Zero-call steps | 9 of 29 | 0 of 28 |
+| Synthetic FAILs | 0 | 0 |
+| Judge, suite runs | 7/7 grounded; 3 grounded + 5 contradicted | 7/7, 7/7 grounded |
+
+Both misses were the same fabrication. In "Verify resulting balances" the reasoning
+said "Let me make both GET requests", but the reply was a PASS verdict whose evidence
+quoted invented `GET /accounts/…` responses, with Carol at 1250 (the bug leaves 1000)
+and even a made-up `createdAt` timestamp. The judge marked it CONTRADICTED (score
+0.000), but the judge only scores, so the test stayed green. In tool mode the same
+step made the GET calls, saw the wrong balance and failed.
+
+With two actors failing in opposite directions at the same point, the switch from
+tool calls to a plain-text verdict, tool mode is the default for a reason beyond
+Qwen.
+
 **Success:** repeated writes and missing outcomes drop to (nearly) 0 in at least one
 `tool` configuration, with no regression in zero-call steps, fault detection or
 model time. Only then consider making `tool` the default, in a separate change.
