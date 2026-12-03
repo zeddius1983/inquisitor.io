@@ -17,6 +17,7 @@
 package io.inquisitor.harness.evaluation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.time.Duration;
 import java.util.List;
@@ -121,5 +122,41 @@ class StepEvaluationRecorderTest {
             assertThat(record.reasoning()).isEmpty();
             assertThat(record.feedback()).isEmpty();
         });
+    }
+
+    @Test
+    void anOverruleMarksOnlyItsOwnExecutionsRecord() {
+        val recorder = new StepEvaluationRecorder();
+        val scenario = SCENARIO.withGroup("TransferSuiteTest");
+        val first = StepRequest.of("conv-a", scenario, scenario.steps().getFirst());
+        val second = StepRequest.of("conv-b", scenario, scenario.steps().getFirst());
+        val pass = run(new StepVerdict(Outcome.PASS, "fine", List.of()));
+        val contradicted = new EvaluationResponse(false, 0.0f, "no call in the trace",
+                Map.of("category", "CONTRADICTED"));
+        val grounded = new EvaluationResponse(true, 1.0f, "", Map.of("category", "GROUNDED"));
+
+        // Two concurrent executions of the same scenario both record step 1 before the
+        // first one is overruled; the records are equal apart from the overrule.
+        recorder.evaluationCompleted(first, pass, contradicted, Duration.ZERO);
+        recorder.evaluationCompleted(second, pass, grounded, Duration.ZERO);
+        recorder.verdictOverruled(first, pass, pass, contradicted);
+
+        assertThat(recorder.records()).extracting(StepEvaluationRecord::category, StepEvaluationRecord::overruled)
+                .containsExactly(tuple("CONTRADICTED", true), tuple("GROUNDED", false));
+    }
+
+    @Test
+    void anOverruleWithoutARecordOfThatStepChangesNothing() {
+        val recorder = new StepEvaluationRecorder();
+        val pass = run(new StepVerdict(Outcome.PASS, "fine", List.of()));
+        val contradicted = new EvaluationResponse(false, 0.0f, "", Map.of("category", "CONTRADICTED"));
+        recorder.evaluationCompleted(request(1), pass, contradicted, Duration.ZERO);
+
+        recorder.verdictOverruled(request(2), pass, pass, contradicted);
+        recorder.verdictOverruled(StepRequest.of("other", SCENARIO, SCENARIO.steps().getFirst()),
+                pass, pass, contradicted);
+
+        assertThat(recorder.records()).singleElement()
+                .satisfies(record -> assertThat(record.overruled()).isFalse());
     }
 }
