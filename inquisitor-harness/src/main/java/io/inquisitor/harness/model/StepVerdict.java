@@ -18,6 +18,7 @@ package io.inquisitor.harness.model;
 
 import java.util.List;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,7 +34,14 @@ import org.jspecify.annotations.Nullable;
  * @param reasoning a short explanation of the verdict
  * @param evidence  references to the tool responses that justify it
  */
-public record StepVerdict(@Nullable Outcome outcome, String reasoning, List<String> evidence) {
+public record StepVerdict(
+        // Required in the JSON schema the model is asked to follow, although nullable in Java:
+        // @Nullable alone makes the schema generator mark it optional, and models then omit it.
+        // @Schema affects only the schema, so a reply without an outcome still parses and
+        // becomes a synthetic FAIL that keeps its evidence.
+        @Schema(requiredMode = Schema.RequiredMode.REQUIRED) @Nullable Outcome outcome,
+        String reasoning,
+        List<String> evidence) {
 
     public StepVerdict(@Nullable Outcome outcome, @Nullable String reasoning,
             @Nullable List<String> evidence) {
