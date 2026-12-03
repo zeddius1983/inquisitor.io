@@ -38,6 +38,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param sql         SQL tool settings
  * @param memory      scenario chat-memory settings
  * @param verdict     how the actor model reports a step's verdict
+ * @param step        per-step limits
  */
 @ConfigurationProperties("inquisitor.harness")
 public record InquisitorHarnessProperties(
@@ -46,7 +47,8 @@ public record InquisitorHarnessProperties(
         Logging logging,
         Sql sql,
         Memory memory,
-        Verdict verdict) {
+        Verdict verdict,
+        Step step) {
 
     @ConstructorBinding
     public InquisitorHarnessProperties {
@@ -56,6 +58,27 @@ public record InquisitorHarnessProperties(
         sql = sql == null ? new Sql(List.of()) : sql;
         memory = memory == null ? new Memory(Memory.DEFAULT_MAX_MESSAGES) : memory;
         verdict = verdict == null ? new Verdict(null, null) : verdict;
+        step = step == null ? new Step(Step.DEFAULT_MAX_MODEL_CALLS) : step;
+    }
+
+    /**
+     * Creates properties with the default step settings, for source compatibility.
+     *
+     * @param targets     extra HTTP targets, keyed by name
+     * @param datasources extra JDBC datasources, keyed by name
+     * @param logging     harness logging presentation settings
+     * @param sql         SQL tool settings
+     * @param memory      scenario chat-memory settings
+     * @param verdict     how the actor model reports a step's verdict
+     */
+    public InquisitorHarnessProperties(
+            Map<String, Target> targets,
+            Map<String, Datasource> datasources,
+            Logging logging,
+            Sql sql,
+            Memory memory,
+            Verdict verdict) {
+        this(targets, datasources, logging, sql, memory, verdict, null);
     }
 
     /**
@@ -73,7 +96,7 @@ public record InquisitorHarnessProperties(
             Logging logging,
             Sql sql,
             Memory memory) {
-        this(targets, datasources, logging, sql, memory, null);
+        this(targets, datasources, logging, sql, memory, null, null);
     }
 
     /**
@@ -89,7 +112,7 @@ public record InquisitorHarnessProperties(
             Map<String, Datasource> datasources,
             Logging logging,
             Sql sql) {
-        this(targets, datasources, logging, sql, null, null);
+        this(targets, datasources, logging, sql, null, null, null);
     }
 
     /**
@@ -180,6 +203,28 @@ public record InquisitorHarnessProperties(
                 @DefaultValue("auto") @Nullable VerdictToolChoice toolChoice) {
             this.mode = mode == null ? VerdictMode.TOOL : mode;
             this.toolChoice = toolChoice == null ? VerdictToolChoice.AUTO : toolChoice;
+        }
+    }
+
+    /**
+     * Per-step limits.
+     *
+     * @param maxModelCalls the most model calls one step may make; defaults to
+     *                      {@value #DEFAULT_MAX_MODEL_CALLS}. A step whose tool loop goes
+     *                      past it is stopped and fails. A safety net against a model that
+     *                      repeats tool calls until the context fills up; legitimate steps
+     *                      in the demo suites need at most about 13
+     */
+    public record Step(@DefaultValue("25") int maxModelCalls) {
+
+        /** The default {@link #maxModelCalls()}. */
+        public static final int DEFAULT_MAX_MODEL_CALLS = 25;
+
+        public Step {
+            if (maxModelCalls <= 0) {
+                throw new IllegalArgumentException(
+                        "inquisitor.harness.step.max-model-calls must be positive: " + maxModelCalls);
+            }
         }
     }
 

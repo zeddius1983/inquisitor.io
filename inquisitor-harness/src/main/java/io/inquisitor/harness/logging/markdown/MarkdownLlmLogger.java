@@ -64,6 +64,15 @@ public class MarkdownLlmLogger implements LlmLoggerCallback {
     }
 
     @Override
+    public void stepLoopLimitReached(StepRequest request, int limit) {
+        val scenario = request.scenario();
+        val step = request.step();
+        log.info(MarkdownLogSupport.marker(), MarkdownLogSupport.block("""
+                > **Loop limit — step %d/%d:** stopped after %d model calls without a verdict; the step fails.
+                """.formatted(step.index(), scenario.steps().size(), limit)));
+    }
+
+    @Override
     public void stepCompleted(StepRequest request, StepRun run) {
         val breadcrumb = breadcrumb(request, run.verdict().outcome().name(),
                 "⧖ " + LogDurationFormatter.format(run.elapsed()));
