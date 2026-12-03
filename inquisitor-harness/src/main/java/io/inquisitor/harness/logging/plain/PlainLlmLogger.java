@@ -52,6 +52,14 @@ public class PlainLlmLogger implements LlmLoggerCallback {
     }
 
     @Override
+    public void stepLoopLimitReached(StepRequest request, int limit) {
+        val scenario = request.scenario();
+        val step = request.step();
+        log.debug("[{}] step {}/{} — stopped after {} model calls without a verdict; the step fails",
+                scenario.name(), step.index(), scenario.steps().size(), limit);
+    }
+
+    @Override
     public void stepCompleted(StepRequest request, StepRun run) {
         val scenario = request.scenario();
         val step = request.step();

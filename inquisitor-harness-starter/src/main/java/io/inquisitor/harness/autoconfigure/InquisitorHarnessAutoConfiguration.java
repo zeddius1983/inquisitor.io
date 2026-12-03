@@ -27,6 +27,7 @@ import io.inquisitor.harness.config.InquisitorHarnessProperties;
 import io.inquisitor.harness.config.VerdictToolChoice;
 import io.inquisitor.harness.executor.HarnessSystemPrompt;
 import io.inquisitor.harness.executor.LlmStepRunner;
+import io.inquisitor.harness.executor.StepLoopLimitAdvisor;
 import io.inquisitor.harness.executor.LlmStepRunnerCallback;
 import io.inquisitor.harness.executor.ScenarioExecutionCallback;
 import io.inquisitor.harness.executor.ScenarioExecutor;
@@ -267,6 +268,10 @@ public class InquisitorHarnessAutoConfiguration {
                 MessageChatMemoryAdvisor.builder(chatMemory)
                         .order(MEMORY_ADVISOR_ORDER)
                         .build(),
+                // Also inside the tool loop, before memory: stops a step after
+                // step.max-model-calls model calls, so a model repeating a tool call
+                // fails fast instead of running until the context fills up.
+                new StepLoopLimitAdvisor(properties.step().maxModelCalls()),
                 new ModelMetadataAdvisor(ModelRole.ACTOR, models),
                 // Logs each request/response (incl. tool-call round-trips) at DEBUG
                 // under org.springframework.ai — silent unless that logger is enabled.

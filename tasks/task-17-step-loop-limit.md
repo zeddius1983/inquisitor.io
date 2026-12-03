@@ -1,8 +1,9 @@
 # Task 17 — Per-step model-call limit
 
-> Status: **📝 proposed — for review before implementation.** Independent of
-> [task 16](task-16-verdict-tool.md) (it applies in both verdict modes) and small
-> enough to land first.
+> Status: **✅ implemented (2026-12-03).** Applies in both verdict modes
+> ([task 16](task-16-verdict-tool.md)). Decisions: default `25`, counting model calls.
+> The counter key lives on the advisor (`StepLoopLimitAdvisor.MODEL_CALLS`) rather than
+> in `TraceKeys`, because it is an advisor parameter, not a `ToolContext` entry.
 
 ## Why
 

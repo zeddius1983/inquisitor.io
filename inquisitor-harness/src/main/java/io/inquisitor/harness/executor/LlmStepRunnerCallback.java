@@ -49,6 +49,16 @@ public interface LlmStepRunnerCallback {
     }
 
     /**
+     * Invoked when a step reached its model-call limit without a verdict (see
+     * {@link StepLoopLimitAdvisor}); the step becomes a synthetic FAIL. Does nothing by
+     * default.
+     *
+     * @param limit the model-call limit the step reached
+     */
+    default void stepLoopLimitReached(StepRequest request, int limit) {
+    }
+
+    /**
      * Returns a callback that invokes this callback followed by {@code after} for each
      * lifecycle event. If this callback throws, {@code after} is not invoked.
      */
@@ -78,6 +88,12 @@ public interface LlmStepRunnerCallback {
             public void verdictSubmittedMoreThanOnce(StepRequest request, int count) {
                 before.verdictSubmittedMoreThanOnce(request, count);
                 after.verdictSubmittedMoreThanOnce(request, count);
+            }
+
+            @Override
+            public void stepLoopLimitReached(StepRequest request, int limit) {
+                before.stepLoopLimitReached(request, limit);
+                after.stepLoopLimitReached(request, limit);
             }
         };
     }

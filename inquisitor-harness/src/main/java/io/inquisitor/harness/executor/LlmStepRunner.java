@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.inquisitor.harness.model.Outcome;
 import io.inquisitor.harness.model.StepVerdict;
@@ -65,6 +66,11 @@ import tools.jackson.core.JacksonException;
  * ledger, which is then surfaced on the returned {@link StepRun}. In a normal run the
  * tools are not wrapped, so the ledger stays empty and there is zero overhead.
  *
+ * <p>Each step also gets a fresh model-call counter, passed as an advisor parameter. When
+ * the {@code ChatClient} has a {@link StepLoopLimitAdvisor} (the starter registers one),
+ * a step that reaches the limit ends as a synthetic FAIL instead of looping until the
+ * context fills up.
+ *
  * <p>The {@link ChatClient} must be pre-configured with the harness system prompt
  * ({@link HarnessSystemPrompt#text}), a chat-memory advisor, and the tools the model
  * may call — see the starter's autoconfiguration.
@@ -96,11 +102,23 @@ public class LlmStepRunner implements StepRunner {
         callback.stepStarted(request);
 
         val ledger = Collections.synchronizedList(new ArrayList<ToolCallRecord>());
+        val modelCalls = new AtomicInteger();
         val startedNanos = System.nanoTime();
-        val outcome = switch (strategy) {
-            case VerdictStrategy.StructuredOutput structured -> runWithStructuredOutput(request, ledger);
-            case VerdictStrategy.VerdictTool tool -> runWithVerdictTool(request, ledger, tool);
-        };
+        Resolved outcome;
+        try {
+            outcome = switch (strategy) {
+                case VerdictStrategy.StructuredOutput structured ->
+                        runWithStructuredOutput(request, ledger, modelCalls);
+                case VerdictStrategy.VerdictTool tool -> runWithVerdictTool(request, ledger, modelCalls, tool);
+            };
+        } catch (StepLoopLimitExceededException e) {
+            // The tool loop never produced a verdict. The conversation now ends with a tool
+            // call that has no response; that is harmless, because a FAIL ends the scenario
+            // and no later step reads this conversation.
+            callback.stepLoopLimitReached(request, e.limit());
+            outcome = Resolved.synthetic("The model made " + e.limit() + " model calls in this step "
+                    + "without returning a verdict (limit inquisitor.harness.step.max-model-calls).", List.of());
+        }
         val elapsed = Duration.ofNanos(System.nanoTime() - startedNanos);
 
         val run = new StepRun(outcome.verdict(), List.copyOf(ledger), elapsed, outcome.synthetic());
@@ -108,12 +126,14 @@ public class LlmStepRunner implements StepRunner {
         return run;
     }
 
-    private Resolved runWithStructuredOutput(StepRequest request, List<ToolCallRecord> ledger) {
+    private Resolved runWithStructuredOutput(
+            StepRequest request, List<ToolCallRecord> ledger, AtomicInteger modelCalls) {
         StepVerdict verdict;
         try {
             verdict = chatClient.prompt()
                     .user(request.userMessage())
-                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, request.conversationId()))
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, request.conversationId())
+                            .param(StepLoopLimitAdvisor.MODEL_CALLS, modelCalls))
                     .toolContext(Map.of(TraceKeys.LEDGER, ledger))
                     .call()
                     .entity(StepVerdict.class);
@@ -129,11 +149,13 @@ public class LlmStepRunner implements StepRunner {
     }
 
     private Resolved runWithVerdictTool(
-            StepRequest request, List<ToolCallRecord> ledger, VerdictStrategy.VerdictTool tool) {
+            StepRequest request, List<ToolCallRecord> ledger, AtomicInteger modelCalls,
+            VerdictStrategy.VerdictTool tool) {
         val submissions = new VerdictSubmissions();
         var spec = chatClient.prompt()
                 .user(request.userMessage())
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, request.conversationId()))
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, request.conversationId())
+                        .param(StepLoopLimitAdvisor.MODEL_CALLS, modelCalls))
                 .toolContext(Map.of(TraceKeys.LEDGER, ledger, TraceKeys.VERDICTS, submissions))
                 .toolCallbacks(verdictTool);
         if (tool.requestOptions() != null) {

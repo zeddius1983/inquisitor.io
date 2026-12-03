@@ -164,6 +164,23 @@ On OpenAI-compatible models, `tool` mode also asks for one tool call per turn, a
 verdicts in a step, the last one counts; if it ends without one, its text is parsed
 as a verdict when possible, otherwise the step fails.
 
+## Step model-call limit
+
+Spring AI keeps calling the model for as long as each reply contains a tool call, so
+a model that repeats a tool call would otherwise loop until its context fills up. The
+harness stops a step after a fixed number of model calls and fails it:
+
+```yaml
+inquisitor:
+  harness:
+    step:
+      max-model-calls: 25 # default
+```
+
+A model call is one round of the step's tool loop, however many tool calls the reply
+holds. Steps in the demo suites need at most about 13. The stopped step is a FAIL that
+says it hit the limit, so the scenario ends there.
+
 ## Harness logging
 
 Choose plain text (the default) or marker-tagged Markdown narration:

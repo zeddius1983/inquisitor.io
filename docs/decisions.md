@@ -65,6 +65,19 @@ see [roadmap.md](roadmap.md); for stable repo context see
   repeated calls (3–5 per run → 0) and actor-caused failures, halved model calls in
   the fault-detection suites, and caught every seeded bug with a real verdict, so it
   became the starter's default; `structured-output` remains available.
+- **A per-step model-call limit, as a safety net (`inquisitor.harness.step.max-model-calls`,
+  default 25).** Nothing bounded a step's tool loop: Qwen3.8-27B once sent the same two
+  GETs 34 times each over 68 turns, until the 16k context filled and the step failed
+  for an unrelated reason after about 5 minutes. `StepLoopLimitAdvisor` sits inside the
+  tool loop (after `ToolCallingAdvisor`, before memory, so a refused call never reaches
+  the conversation) and counts on a fresh per-step counter that `LlmStepRunner` passes as
+  an advisor parameter; past the limit it throws, and the runner makes the step a
+  synthetic FAIL. It counts model calls rather than tool calls, because a round is what
+  costs time and context. Like a timeout, it never requires a number of calls and does
+  not read the scenario, so execution stays LLM-only. Subclassing `ToolCallingAdvisor`
+  was rejected (it replaces Spring AI's auto-registered advisor); counting in a tool
+  decorator doesn't work, because Spring AI turns a tool's exception into a message for
+  the model and the loop goes on.
 - **Named registries, no privileged default.** `HttpTargetRegistry` /
   `DataSourceRegistry` are allow-lists: a tool call that omits the name resolves
   only when exactly one entry is registered, else it must name one. The app under
