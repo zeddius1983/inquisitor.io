@@ -306,6 +306,32 @@ default, grouped by suite and scenario; markdown and json renderers are
 selectable). The module is fully optional and removable without touching the
 core.
 
+By default the judge only scores: a verdict it disproves still passes the test. To let
+it fail such a step, set `fail-on`:
+
+```yaml
+inquisitor:
+  harness:
+    evaluation:
+      fail-on: contradicted # none (default) | contradicted | unsupported | partially-grounded
+```
+
+Each value is a threshold: a PASS the judge rules in that category or worse fails the
+step, with the judge's findings as the reason, and the report marks it as overruled.
+
+| `fail-on` | A PASS fails when the judge rules it |
+|---|---|
+| `none` (default) | never; the judge only scores |
+| `contradicted` | CONTRADICTED: the trace disproves it, or a claimed call never happened |
+| `unsupported` | UNSUPPORTED or CONTRADICTED: no tool result entails it |
+| `partially-grounded` | anything but GROUNDED |
+
+`contradicted` is the safe choice. The stricter levels also fail steps on the judge's
+judgment calls, so a weaker judge model fails more correct steps. Nothing else changes
+a verdict: a FAIL is never
+turned into a PASS, and a judge error leaves the step alone. Set it in YAML rather
+than through an environment variable, which Gradle's configuration cache can freeze.
+
 ## Building
 
 Requires a Java 26 toolchain (Gradle provisions it) and, to run the demo,

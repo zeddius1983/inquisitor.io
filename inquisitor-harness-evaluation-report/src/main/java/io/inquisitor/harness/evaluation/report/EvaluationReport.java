@@ -144,7 +144,8 @@ public record EvaluationReport(
     private static GroupedInstance toScenarioReport(List<StepEvaluationRecord> steps) {
         val first = steps.getFirst();
         val expected = first.expectedOutcome();
-        val anyFailed = steps.stream().anyMatch(step -> step.outcome() == Outcome.FAIL);
+        // The outcome JUnit saw: a PASS the judge overruled counts as the FAIL it became.
+        val anyFailed = steps.stream().anyMatch(step -> step.effectiveOutcome() == Outcome.FAIL);
         val complete = steps.getLast().stepIndex() == first.stepCount();
         val passed = expected == Outcome.FAIL ? anyFailed : !anyFailed && complete;
         return new GroupedInstance(groupOf(first),

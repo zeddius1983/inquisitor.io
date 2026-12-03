@@ -44,6 +44,22 @@ public interface EvaluationStepRunnerCallback {
             Duration elapsed);
 
     /**
+     * Invoked after {@link #evaluationCompleted} when the judge's ruling turned the actor's
+     * PASS into a FAIL ({@code inquisitor.harness.evaluation.fail-on}). Does nothing by
+     * default.
+     *
+     * @param actorRun     the actor's run, with its PASS
+     * @param overruledRun the run the step returns instead, with a FAIL verdict
+     * @param response     the judge's ruling
+     */
+    default void verdictOverruled(
+            StepRequest request,
+            StepRun actorRun,
+            StepRun overruledRun,
+            EvaluationResponse response) {
+    }
+
+    /**
      * Returns a callback that invokes this callback followed by {@code after} for each
      * lifecycle event. If this callback throws, {@code after} is not invoked.
      */
@@ -77,6 +93,16 @@ public interface EvaluationStepRunnerCallback {
                     Duration elapsed) {
                 before.evaluationCompleted(request, actorRun, response, elapsed);
                 after.evaluationCompleted(request, actorRun, response, elapsed);
+            }
+
+            @Override
+            public void verdictOverruled(
+                    StepRequest request,
+                    StepRun actorRun,
+                    StepRun overruledRun,
+                    EvaluationResponse response) {
+                before.verdictOverruled(request, actorRun, overruledRun, response);
+                after.verdictOverruled(request, actorRun, overruledRun, response);
             }
         };
     }

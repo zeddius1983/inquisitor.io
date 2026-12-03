@@ -1,6 +1,6 @@
 # Task 18 — Let the judge fail a contradicted PASS (opt-in)
 
-> Status: **📋 reviewed (2026-12-03) — ready to implement.** Independent of
+> Status: **✅ implemented and measured (2026-12-03).** Independent of
 > [task 16](task-16-verdict-tool.md) and [task 17](task-17-step-loop-limit.md).
 
 ## Why
@@ -32,7 +32,7 @@ turns it on.
   - `contradicted`: a PASS the judge classifies CONTRADICTED fails the step.
 - The value is a **threshold**: it names the least severe category that still fails a
   step. A later `unsupported` would mean UNSUPPORTED or CONTRADICTED, and can be added
-  without breaking anyone. Only `none` and `contradicted` ship now.
+  without breaking anyone. `unsupported` and `partially-grounded` were added after review (decision 4).
 - It goes in `EvaluationProperties` as a new component (`@DefaultValue("none")`,
   null → `NONE`). A source-compatible constructor keeps the old 4-argument shape, as
   for the harness properties.
@@ -137,6 +137,35 @@ Same setup as the Nemotron series: Nemotron actor, Qwen3.8-27B judge,
    contradicts should now fail. Compare against the 2026-12-03 runs (10 skipped steps
    in a green build; `TRANSFER_CREDIT_DROPPED` missed twice).
 
+### Results (2026-12-03)
+
+Nemotron-3.5-Bolt-74B-A9B actor, Qwen3.8-27B judge, `fail-on: contradicted`, set through
+the environment with `--no-configuration-cache`.
+
+| Run | Outcome | Judge | Overrules |
+|---|---|---|---|
+| Explicit, `tool`, run 1 | green | 38/38 grounded | 0 |
+| Explicit, `tool`, run 2 | green | 38/38 grounded | 0 |
+| Fault detection, `structured-output`, run 1 | all bugs caught | 6/6 grounded | 0 |
+| Fault detection, `structured-output`, run 2 | all bugs caught | 7/7 grounded | 0 |
+| Explicit, `structured-output`, run 1 | 5 failed | 25 grounded, 3 contradicted, 1 unsupported | 3 |
+| Explicit, `structured-output`, run 2 | 4 failed | 25 grounded, 4 contradicted | 4 |
+
+- **No false overrules.** Not one step the actor really verified was overruled; the
+  judge rated every such step GROUNDED.
+- **Every fabricated PASS failed.** In the structured explicit runs, 7 steps passed
+  without making a single tool call, and the judge contradicted and overruled all 7.
+  Before this change, these were green tests (compare structured run 2 of the morning
+  series: 10 skipped steps, build green).
+- **The other failures are not overrules.** Run 1's two remaining failures were an
+  actor FAIL with no tool call (judged UNSUPPORTED; a FAIL is never overruled) and a
+  synthetic FAIL from an empty reply.
+- The fault-detection runs gave the option nothing to do: this time the actor made the
+  calls, so it didn't re-test the morning's missed `TRANSFER_CREDIT_DROPPED`.
+- `unsupported` and `partially-grounded` were not measured: the judge produced only one
+  UNSUPPORTED rating, on an actor FAIL, and no UNSUPPORTED or PARTIALLY_GROUNDED rating on a PASS in these runs.
+- The first `tool` run's numbers are from notes; its log was lost in a machine reboot.
+
 ## Acceptance
 
 - With `fail-on: none` (the default), nothing changes, and the existing evaluation
@@ -154,3 +183,7 @@ Same setup as the Nemotron series: Nemotron actor, Qwen3.8-27B judge,
 2. **Switch:** property only; no Gradle `evaluate` task option.
 3. **Second judge opinion before overruling:** not yet. Revisit if the measurement
    shows false overrules.
+4. **Stricter levels (follow-up, 2026-12-03):** `unsupported` and `partially-grounded`
+   ship too, with the same threshold reading: `unsupported` fails UNSUPPORTED or
+   CONTRADICTED, `partially-grounded` fails anything but GROUNDED. `contradicted` stays
+   the recommended level in the docs.

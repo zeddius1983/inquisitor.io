@@ -66,4 +66,16 @@ public class PlainEvaluationLogger implements EvaluationLoggerCallback {
         log.debug("[{}] step {}/{} - {}: score {}", scenario.name(), step.index(),
                 scenario.steps().size(), category, response.getScore());
     }
+
+    @Override
+    public void verdictOverruled(
+            StepRequest request,
+            StepRun actorRun,
+            StepRun overruledRun,
+            EvaluationResponse response) {
+        val scenario = request.scenario();
+        val step = request.step();
+        log.debug("[{}] step {}/{} - OVERRULED: the judge's ruling turned the actor's PASS into a FAIL",
+                scenario.name(), step.index(), scenario.steps().size());
+    }
 }

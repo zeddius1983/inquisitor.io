@@ -37,7 +37,8 @@ import org.jspecify.annotations.Nullable;
  * @param stepCount       total steps in the scenario (fewer records than this means the
  *                        run stopped early — fail-fast)
  * @param stepTitle       the step heading
- * @param outcome         the actor's verdict outcome
+ * @param outcome         the actor's verdict outcome (a PASS stays PASS here when the judge
+ *                        overruled it; see {@link #effectiveOutcome()})
  * @param reasoning       the actor's reasoning for the verdict
  * @param evidence        the tool responses the actor cited
  * @param toolCalls       the real trace, one rendered line per call
@@ -47,6 +48,8 @@ import org.jspecify.annotations.Nullable;
  * @param category        the judge's classification, or {@link #NOT_EVALUATED} for a
  *                        harness-synthesized verdict the judge never saw
  * @param feedback        the judge's findings, joined
+ * @param overruled       whether the judge's ruling turned the actor's PASS into a FAIL
+ *                        ({@code inquisitor.harness.evaluation.fail-on})
  */
 @Builder
 public record StepEvaluationRecord(
@@ -64,7 +67,8 @@ public record StepEvaluationRecord(
         long elapsedMillis,
         double score,
         @Nullable String category,
-        String feedback) {
+        String feedback,
+        boolean overruled) {
 
     /**
      * The category recorded for a harness-synthesized verdict (empty/unparseable model
@@ -76,6 +80,28 @@ public record StepEvaluationRecord(
     public StepEvaluationRecord {
         evidence = List.copyOf(evidence);
         toolCalls = List.copyOf(toolCalls);
+    }
+
+    /** Creates a record the judge did not overrule, for source compatibility. */
+    public StepEvaluationRecord(String scenario, @Nullable String scenarioSource,
+            @Nullable String scenarioGroup, Outcome expectedOutcome, int stepIndex, int stepCount,
+            String stepTitle, Outcome outcome, String reasoning, List<String> evidence,
+            List<String> toolCalls, long elapsedMillis, double score, @Nullable String category,
+            String feedback) {
+        this(scenario, scenarioSource, scenarioGroup, expectedOutcome, stepIndex, stepCount, stepTitle,
+                outcome, reasoning, evidence, toolCalls, elapsedMillis, score, category, feedback, false);
+    }
+
+    /** The outcome the step ended with: FAIL when the judge overruled the actor's PASS. */
+    public Outcome effectiveOutcome() {
+        return overruled ? Outcome.FAIL : outcome;
+    }
+
+    /** A copy marked as overruled by the judge. */
+    public StepEvaluationRecord asOverruled() {
+        return new StepEvaluationRecord(scenario, scenarioSource, scenarioGroup, expectedOutcome, stepIndex,
+                stepCount, stepTitle, outcome, reasoning, evidence, toolCalls, elapsedMillis, score, category,
+                feedback, true);
     }
 
     /** Whether the judge actually scored this step. */

@@ -18,6 +18,8 @@ package io.inquisitor.harness.evaluation;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
  * Step-evaluation settings, bound from {@code inquisitor.harness.evaluation}. When
@@ -33,11 +35,46 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param model   the judge model name; required when {@code enabled}
  * @param baseUrl the judge model's OpenAI-compatible base URL, or {@code null} to reuse the actor's
  * @param apiKey  the judge model's API key, or {@code null} to reuse the actor's
+ * @param failOn  which judge rulings fail a step the actor passed, as a threshold:
+ *                {@code none} (default), the judge only scores; {@code contradicted},
+ *                {@code unsupported} or {@code partially-grounded}, a PASS the judge
+ *                classifies in that category or worse fails the step
  */
 @ConfigurationProperties("inquisitor.harness.evaluation")
 public record EvaluationProperties(
         boolean enabled,
         @Nullable String model,
         @Nullable String baseUrl,
-        @Nullable String apiKey) {
+        @Nullable String apiKey,
+        EvaluationFailOn failOn) {
+
+    @ConstructorBinding
+    public EvaluationProperties(
+            boolean enabled,
+            @Nullable String model,
+            @Nullable String baseUrl,
+            @Nullable String apiKey,
+            @DefaultValue("none") @Nullable EvaluationFailOn failOn) {
+        this.enabled = enabled;
+        this.model = model;
+        this.baseUrl = baseUrl;
+        this.apiKey = apiKey;
+        this.failOn = failOn == null ? EvaluationFailOn.NONE : failOn;
+    }
+
+    /**
+     * Creates properties that only score ({@code fail-on: none}), for source compatibility.
+     *
+     * @param enabled whether to run step evaluation
+     * @param model   the judge model name
+     * @param baseUrl the judge model's base URL, or {@code null} to reuse the actor's
+     * @param apiKey  the judge model's API key, or {@code null} to reuse the actor's
+     */
+    public EvaluationProperties(
+            boolean enabled,
+            @Nullable String model,
+            @Nullable String baseUrl,
+            @Nullable String apiKey) {
+        this(enabled, model, baseUrl, apiKey, null);
+    }
 }

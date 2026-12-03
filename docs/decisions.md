@@ -364,6 +364,20 @@ see [roadmap.md](roadmap.md); for stable repo context see
   and the JUnit layer's `StepExecution` marks the scenario done when `next()`
   throws, so a genuine infrastructure failure aborts cleanly instead of shifting
   steps.
+- **Opt-in: the judge may fail a PASS it contradicts (`inquisitor.harness.evaluation.fail-on`).**
+  Transparency stays the default (`none`). With a Nemotron actor in structured-output
+  mode, "Verify resulting balances" twice passed on invented GET responses, missing a
+  seeded bug; the judge ruled it CONTRADICTED (score 0) but the test stayed green. With
+  `fail-on: contradicted` the runner returns a FAIL carrying the judge's findings (not
+  marked synthetic: there was an actor claim, and it was audited), and the report keeps
+  the actor's PASS alongside an overruled marker. The value is an enum read as a
+  threshold, the least severe category that fails: `contradicted`, `unsupported` or
+  `partially-grounded`. `contradicted` is the recommended level; UNSUPPORTED and
+  PARTIALLY_GROUNDED are judgment calls on which a weaker judge disagrees more often, so
+  the stricter levels trade false overrules for catching thinner evidence. Only a PASS
+  is overruled: a FAIL is never turned into a PASS (that could hide a real bug), and
+  judge errors still never fail a step.
+  The demo keeps `none`, so the fault-detection suites measure the actor alone.
 - **Synthetic verdicts are not audited.** When the actor's response is empty or
   unparseable, `LlmStepRunner` fabricates the FAIL (now marked `StepRun.synthetic`);
   the first real run showed the judge "contradicting" such a verdict — technically

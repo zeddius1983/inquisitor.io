@@ -76,6 +76,19 @@ public class MarkdownEvaluationLogger implements EvaluationLoggerCallback {
                 .message());
     }
 
+    @Override
+    public void verdictOverruled(
+            StepRequest request,
+            StepRun actorRun,
+            StepRun overruledRun,
+            EvaluationResponse response) {
+        val scenario = request.scenario();
+        val step = request.step();
+        info("""
+                > **Overruled — step %d/%d:** the judge ruled the actor's PASS %s; the step fails.
+                """.formatted(step.index(), scenario.steps().size(), category(response)));
+    }
+
     private String breadcrumb(StepRequest request, String... trailingSegments) {
         return MarkdownStepLogSupport.breadcrumb(
                 request, models.actualModel(ModelRole.JUDGE), trailingSegments);

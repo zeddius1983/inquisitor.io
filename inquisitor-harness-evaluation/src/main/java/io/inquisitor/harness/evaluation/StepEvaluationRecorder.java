@@ -18,7 +18,9 @@ package io.inquisitor.harness.evaluation;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import io.inquisitor.harness.executor.StepRequest;
@@ -36,6 +38,14 @@ import org.springframework.ai.evaluation.EvaluationResponse;
 public class StepEvaluationRecorder implements EvaluationStepRunnerCallback {
 
     private final List<StepEvaluationRecord> records = new CopyOnWriteArrayList<>();
+
+    /**
+     * The latest record of each scenario execution, by conversation id. Each execution has
+     * its own id and runs its steps one after another, so an overrule always belongs to the
+     * latest record of its conversation, even when several executions of the same scenario
+     * record concurrently.
+     */
+    private final Map<String, StepEvaluationRecord> latestByConversation = new ConcurrentHashMap<>();
 
     @Override
     public void evaluationStarted(StepRequest request, StepRun actorRun) {
@@ -63,13 +73,39 @@ public class StepEvaluationRecorder implements EvaluationStepRunnerCallback {
         record(request, actorRun, response);
     }
 
+    /**
+     * Marks the step's record as overruled. The record was added by
+     * {@link #evaluationCompleted} just before, for the same step.
+     */
+    @Override
+    public void verdictOverruled(
+            StepRequest request,
+            StepRun actorRun,
+            StepRun overruledRun,
+            EvaluationResponse response) {
+        val recorded = latestByConversation.get(request.conversationId());
+        if (recorded == null || recorded.stepIndex() != request.step().index()) {
+            return;
+        }
+        // Records are only ever appended, so an index found here stays valid. Compare by
+        // identity: two executions can produce equal records.
+        for (int i = records.size() - 1; i >= 0; i--) {
+            if (records.get(i) == recorded) {
+                val overruled = recorded.asOverruled();
+                records.set(i, overruled);
+                latestByConversation.put(request.conversationId(), overruled);
+                return;
+            }
+        }
+    }
+
     /** Records the evaluator's result for one step. */
     public void record(StepRequest request, StepRun run, EvaluationResponse response) {
         val metadata = response.getMetadata();
         val category = metadata != null && metadata.get("category") != null
                 ? String.valueOf(metadata.get("category"))
                 : null;
-        records.add(build(request, run, response.getScore(), category, response.getFeedback()));
+        add(request, build(request, run, response.getScore(), category, response.getFeedback()));
     }
 
     /**
@@ -77,7 +113,12 @@ public class StepEvaluationRecorder implements EvaluationStepRunnerCallback {
      * judge call — with the reason as the feedback.
      */
     public void recordNotEvaluated(StepRequest request, StepRun run, String reason) {
-        records.add(build(request, run, 0.0, StepEvaluationRecord.NOT_EVALUATED, reason));
+        add(request, build(request, run, 0.0, StepEvaluationRecord.NOT_EVALUATED, reason));
+    }
+
+    private void add(StepRequest request, StepEvaluationRecord record) {
+        records.add(record);
+        latestByConversation.put(request.conversationId(), record);
     }
 
     private static StepEvaluationRecord build(StepRequest request, StepRun run,
@@ -122,5 +163,6 @@ public class StepEvaluationRecorder implements EvaluationStepRunnerCallback {
 
     public void clear() {
         records.clear();
+        latestByConversation.clear();
     }
 }
