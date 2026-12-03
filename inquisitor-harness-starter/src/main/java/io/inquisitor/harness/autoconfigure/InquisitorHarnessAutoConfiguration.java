@@ -18,17 +18,20 @@ package io.inquisitor.harness.autoconfigure;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import javax.sql.DataSource;
 
 import io.inquisitor.harness.HarnessDefaults;
 import io.inquisitor.harness.config.InquisitorHarnessProperties;
+import io.inquisitor.harness.config.VerdictToolChoice;
 import io.inquisitor.harness.executor.HarnessSystemPrompt;
 import io.inquisitor.harness.executor.LlmStepRunner;
 import io.inquisitor.harness.executor.LlmStepRunnerCallback;
 import io.inquisitor.harness.executor.ScenarioExecutionCallback;
 import io.inquisitor.harness.executor.ScenarioExecutor;
 import io.inquisitor.harness.executor.StepRunner;
+import io.inquisitor.harness.executor.VerdictStrategy;
 import io.inquisitor.harness.logging.HttpRequestLogger;
 import io.inquisitor.harness.logging.LlmLoggerCallback;
 import io.inquisitor.harness.logging.ModelMetadataAdvisor;
@@ -50,7 +53,9 @@ import io.inquisitor.harness.tool.HttpTarget;
 import io.inquisitor.harness.tool.HttpTargetRegistry;
 import io.inquisitor.harness.tool.SqlScriptTool;
 import io.inquisitor.harness.tool.SqlTool;
+import lombok.extern.slf4j.Slf4j;
 import lombok.val;
+import org.jspecify.annotations.Nullable;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -59,6 +64,7 @@ import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -91,6 +97,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 @AutoConfiguration(afterName = "org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration")
 @ConditionalOnClass(ChatClient.class)
 @EnableConfigurationProperties(InquisitorHarnessProperties.class)
+@Slf4j
 public class InquisitorHarnessAutoConfiguration {
 
     /**
@@ -230,6 +237,7 @@ public class InquisitorHarnessAutoConfiguration {
     ChatClient inquisitorChatClient(
             ChatModel chatModel,
             ChatMemory chatMemory,
+            InquisitorHarnessProperties properties,
             ObjectProvider<ToolCallback> toolCallbacks,
             ObjectProvider<ToolCallbackProvider> toolCallbackProviders,
             ObjectProvider<Advisor> advisors,
@@ -266,7 +274,7 @@ public class InquisitorHarnessAutoConfiguration {
         advisors.orderedStream().forEach(advisorList::add);
 
         return ChatClient.builder(chatModel)
-                .defaultSystem(HarnessSystemPrompt.TEXT)
+                .defaultSystem(HarnessSystemPrompt.text(properties.verdict().mode()))
                 .defaultAdvisors(advisorList.toArray(Advisor[]::new))
                 .defaultTools(tools.toArray())
                 .build();
@@ -279,10 +287,43 @@ public class InquisitorHarnessAutoConfiguration {
     @ConditionalOnMissingBean
     LlmStepRunner inquisitorLlmStepRunner(
             ChatClient chatClient,
-            ObjectProvider<LlmStepRunnerCallback> callbacks) {
+            ObjectProvider<LlmStepRunnerCallback> callbacks,
+            InquisitorHarnessProperties properties,
+            ObjectProvider<ChatMemory> chatMemory,
+            ObjectProvider<ChatModel> chatModel) {
         val callback = callbacks.orderedStream()
                 .reduce(LlmStepRunnerCallback.NO_OP, LlmStepRunnerCallback::andThen);
-        return new LlmStepRunner(chatClient, callback);
+        val strategy = switch (properties.verdict().mode()) {
+            case STRUCTURED_OUTPUT -> VerdictStrategy.STRUCTURED_OUTPUT;
+            case TOOL -> new VerdictStrategy.VerdictTool(
+                    chatMemory.getIfUnique(),
+                    verdictToolOptions(chatModel.getIfUnique(), properties.verdict().toolChoice()));
+        };
+        return new LlmStepRunner(chatClient, callback, strategy);
+    }
+
+    /**
+     * Per-request options for verdict-tool mode on an OpenAI-compatible model: one tool call
+     * per turn, so a verdict is never submitted alongside another call (Spring AI ends the
+     * tool loop on the verdict only when it is the turn's sole call), and, with
+     * {@code tool-choice: required}, no plain-text replies. Other chat models get none.
+     */
+    static @Nullable Supplier<OpenAiChatOptions.Builder> verdictToolOptions(
+            @Nullable ChatModel chatModel, VerdictToolChoice toolChoice) {
+        if (chatModel == null || !(chatModel.getOptions() instanceof OpenAiChatOptions)) {
+            // Tool mode is the default, so this is informational: it still works, and a verdict
+            // submitted alongside another call is handled (the last verdict counts).
+            log.info("Verdict-tool mode: the chat model is not OpenAI-compatible, so parallel tool "
+                    + "calls stay enabled and tool-choice '{}' is not applied", toolChoice);
+            return null;
+        }
+        return () -> {
+            val options = OpenAiChatOptions.builder().parallelToolCalls(false);
+            if (toolChoice == VerdictToolChoice.REQUIRED) {
+                options.toolChoice("required");
+            }
+            return options;
+        };
     }
 
     @Bean

@@ -48,6 +48,19 @@ class ToolSchemaTest {
                 .containsExactlyInAnyOrder("datasource", "script");
     }
 
+    @Test
+    void submitVerdictToolExposesAnOutcomeEnumAndHidesTheToolContext() {
+        val schema = JsonMapper.shared().readTree(
+                ToolCallbacks.from(new SubmitVerdictTool())[0].getToolDefinition().inputSchema());
+
+        assertThat(schema.get("properties").propertyNames())
+                .containsExactlyInAnyOrder("outcome", "reasoning", "evidence");
+        assertThat(schema.at("/properties/outcome/enum").valueStream().map(node -> node.asString()))
+                .containsExactlyInAnyOrder("PASS", "FAIL");
+        assertThat(schema.get("required").valueStream().map(node -> node.asString()))
+                .containsExactlyInAnyOrder("outcome", "reasoning");
+    }
+
     private static Iterable<String> parameterNames(Object tool) {
         val schema = ToolCallbacks.from(tool)[0].getToolDefinition().inputSchema();
         return JsonMapper.shared().readTree(schema).get("properties").propertyNames();

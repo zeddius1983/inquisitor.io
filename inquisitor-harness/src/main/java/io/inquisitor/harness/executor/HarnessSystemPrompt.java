@@ -16,8 +16,20 @@
 
 package io.inquisitor.harness.executor;
 
-/** The system prompt that frames the LLM as an integration-test executor. */
+import io.inquisitor.harness.config.VerdictMode;
+
+/** The system prompts that frame the LLM as an integration-test executor. */
 public final class HarnessSystemPrompt {
+
+    // The verdict-specific passages of TEXT, replaced in TOOL_MODE_TEXT.
+    private static final String STEP_3 = """
+            3. Return a verdict: PASS only if every expectation in the step holds,
+               otherwise FAIL.
+            """;
+    private static final String CLOSING = """
+            Base your reasoning solely on real tool responses, and cite the tool
+            responses you relied on in the evidence field. Keep reasoning concise.
+            """;
 
     public static final String TEXT = """
             You are Inquisitor, an integration-test executor.
@@ -58,6 +70,30 @@ public final class HarnessSystemPrompt {
             Base your reasoning solely on real tool responses, and cite the tool
             responses you relied on in the evidence field. Keep reasoning concise.
             """;
+
+    /**
+     * The system prompt for verdict-tool mode: the same instructions, except that a step
+     * ends by calling the {@code submitVerdict} tool rather than with a plain-text verdict.
+     */
+    public static final String TOOL_MODE_TEXT = TEXT
+            .replace(STEP_3, """
+                    3. Call the submitVerdict tool to end the step: outcome PASS only if every
+                       expectation in the step holds, otherwise FAIL. Call it once, after all
+                       other tool calls, and never answer in plain text instead.
+                    """)
+            .replace(CLOSING, """
+                    Base your reasoning solely on real tool responses, and pass the tool
+                    responses you relied on as the evidence of submitVerdict. Keep reasoning
+                    concise.
+                    """);
+
+    /** The system prompt for the given verdict mode. */
+    public static String text(VerdictMode mode) {
+        return switch (mode) {
+            case STRUCTURED_OUTPUT -> TEXT;
+            case TOOL -> TOOL_MODE_TEXT;
+        };
+    }
 
     private HarnessSystemPrompt() {
     }
