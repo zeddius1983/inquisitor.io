@@ -7,11 +7,14 @@ This script reads them for a time window (one evaluate run), keeps the actor's c
 (by model name), groups them into scenario steps (a step starts at a request whose
 last message is a user message) and reports:
 
-  - zero-call steps:      the step's first reply already has no tool call
+  - zero-call steps:      the step's first reply has no real tool call (plain text,
+                          or in verdict-tool mode only the submitVerdict call)
   - repeated tool calls:  a tool call identical to the one just answered (reads/writes)
   - intent mismatches:    the reasoning says it will call a tool, the reply has none
   - argument naming:      real parameter names vs arg0..argN
   - malformed arguments:  tool-call arguments that are not a JSON object
+  - verdict tool (tool mode only): steps ended without submitVerdict, steps with
+    several verdict calls, steps whose last reply is plain text
   - prompt/completion tokens and model time
 
 Usage:
@@ -36,6 +39,7 @@ logs = sys.argv[4] if len(sys.argv) > 4 else os.path.expanduser("~/.local/state/
 INTENT = re.compile(r"\b(need(s)? (to )?call|let'?s do|i'?ll call|let me call|i will call|"
                     r"call the (http|sql)|need to (send|issue|make|run|query|fetch|post|get))", re.I)
 WRITE = re.compile(r'"(POST|PUT|PATCH|DELETE)"')
+VERDICT_TOOL = "submitVerdict"
 
 pairs = {}
 for path in glob.glob(os.path.join(logs, "session-*.debug.jsonl")):
@@ -80,13 +84,27 @@ def tcs(rep):
 
 
 zero_call, repeats, mismatches, malformed = [], [], [], []
+no_verdict, several_verdicts, text_endings = [], [], []
+verdict_mode_steps = 0
 arg_names = Counter()
 prompt_tok = compl_tok = elapsed = 0
 tool_turns = 0
 for s in steps:
     first_rep = s["turns"][0][1]
-    if not tcs(first_rep):
+    first_names = [c["name"] for c in tcs(first_rep)]
+    # A first reply with no real tool call: plain text, or (verdict-tool mode) only the verdict.
+    if not first_names or set(first_names) == {VERDICT_TOOL}:
         zero_call.append(step_title(s["title"]))
+    offered = [t["function"]["name"] for t in s["turns"][0][0]["body"].get("tools") or []]
+    if VERDICT_TOOL in offered:
+        verdict_mode_steps += 1
+        verdicts = sum(c["name"] == VERDICT_TOOL for _, rep in s["turns"] for c in tcs(rep))
+        if verdicts == 0:
+            no_verdict.append(step_title(s["title"]))
+        elif verdicts > 1:
+            several_verdicts.append((step_title(s["title"]), verdicts))
+        if not tcs(s["turns"][-1][1]):
+            text_endings.append(step_title(s["title"]))
     for req, rep in s["turns"]:
         body = rep.get("reply") or {}
         prompt_tok += body.get("prompt_tokens") or 0
@@ -128,6 +146,13 @@ for t, kind, r in repeats:
 print(f"\nreasoning says 'call a tool', reply has none ({len(mismatches)}):")
 for t, r in mismatches:
     print(f"  - {t}\n      reasoning: {r}")
+if verdict_mode_steps:
+    print(f"\nverdict tool offered in {verdict_mode_steps} of {len(steps)} steps")
+    print(f"  steps ended without {VERDICT_TOOL} ({len(no_verdict)}): {no_verdict}")
+    print(f"  steps with several {VERDICT_TOOL} calls ({len(several_verdicts)}): {several_verdicts}")
+    print(f"  steps whose last reply is plain text ({len(text_endings)}): {text_endings}")
+else:
+    print("\nverdict tool: not offered (structured-output mode)")
 print(f"\nmalformed tool arguments ({len(malformed)}):")
 for t, a in malformed:
     print(f"  - {t}: {a}")
