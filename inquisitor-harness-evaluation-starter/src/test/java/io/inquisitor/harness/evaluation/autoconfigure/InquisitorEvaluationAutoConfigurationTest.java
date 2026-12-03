@@ -159,7 +159,7 @@ class InquisitorEvaluationAutoConfigurationTest {
     }
 
     @Test
-    void failOnDefaultsToNoneAndBindsContradicted() {
+    void failOnDefaultsToNoneAndBindsEachLevel() {
         val enabled = runner.withPropertyValues(
                 "inquisitor.harness.evaluation.enabled=true",
                 "inquisitor.harness.evaluation.model=judge-model",
@@ -170,6 +170,12 @@ class InquisitorEvaluationAutoConfigurationTest {
         enabled.withPropertyValues("inquisitor.harness.evaluation.fail-on=contradicted")
                 .run(context -> assertThat(context.getBean(EvaluationProperties.class).failOn())
                         .isEqualTo(EvaluationFailOn.CONTRADICTED));
+        enabled.withPropertyValues("inquisitor.harness.evaluation.fail-on=unsupported")
+                .run(context -> assertThat(context.getBean(EvaluationProperties.class).failOn())
+                        .isEqualTo(EvaluationFailOn.UNSUPPORTED));
+        enabled.withPropertyValues("inquisitor.harness.evaluation.fail-on=partially-grounded")
+                .run(context -> assertThat(context.getBean(EvaluationProperties.class).failOn())
+                        .isEqualTo(EvaluationFailOn.PARTIALLY_GROUNDED));
         enabled.withPropertyValues("inquisitor.harness.evaluation.fail-on=sometimes")
                 .run(context -> assertThat(context).hasFailed());
     }

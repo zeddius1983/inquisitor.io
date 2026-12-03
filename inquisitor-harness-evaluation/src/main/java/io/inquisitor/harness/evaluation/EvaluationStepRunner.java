@@ -45,7 +45,7 @@ import org.springframework.ai.evaluation.Evaluator;
  * unchanged and only observes — so enabling evaluation never changes whether a step passes.
  *
  * <p>With an {@link EvaluationFailOn} other than {@code NONE}, a PASS the judge rules at or
- * below that threshold (e.g. CONTRADICTED) becomes a FAIL carrying the judge's findings.
+ * worse than that threshold (e.g. CONTRADICTED) becomes a FAIL carrying the judge's findings.
  * Nothing else is ever changed: a FAIL stays a FAIL, a harness-synthesized verdict is not
  * judged, and a judge that fails or returns no category leaves the verdict alone.
  */

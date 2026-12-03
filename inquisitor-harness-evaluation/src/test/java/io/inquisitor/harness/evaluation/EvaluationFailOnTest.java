@@ -34,6 +34,7 @@ import io.inquisitor.harness.model.ToolCallRecord;
 import lombok.val;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.evaluation.EvaluationResponse;
@@ -143,6 +144,30 @@ class EvaluationFailOnTest {
         assertThat(EvaluationFailOn.NONE.fails(category)).isFalse();
         assertThat(EvaluationFailOn.CONTRADICTED.fails(category))
                 .isEqualTo(category == EvaluationCategory.CONTRADICTED);
+        assertThat(EvaluationFailOn.UNSUPPORTED.fails(category))
+                .isEqualTo(category == EvaluationCategory.UNSUPPORTED
+                        || category == EvaluationCategory.CONTRADICTED);
+        assertThat(EvaluationFailOn.PARTIALLY_GROUNDED.fails(category))
+                .isEqualTo(category != EvaluationCategory.GROUNDED);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "UNSUPPORTED, UNSUPPORTED, true",
+            "UNSUPPORTED, PARTIALLY_GROUNDED, false",
+            "PARTIALLY_GROUNDED, PARTIALLY_GROUNDED, true",
+            "PARTIALLY_GROUNDED, UNSUPPORTED, true",
+            "PARTIALLY_GROUNDED, GROUNDED, false"})
+    void stricterLevelsOverruleMilderRulings(EvaluationFailOn failOn, String category, boolean overruled) {
+        val actorRun = actorRun(PASS, false);
+
+        val run = run(failOn, actorRun, judge(category));
+
+        assertThat(run.verdict().outcome()).isEqualTo(overruled ? Outcome.FAIL : Outcome.PASS);
+        assertThat(events.contains("overruled")).isEqualTo(overruled);
+        if (overruled) {
+            assertThat(run.verdict().reasoning()).contains(category);
+        }
     }
 
     private StepRun run(EvaluationFailOn failOn, StepRun actorRun, Evaluator judge) {

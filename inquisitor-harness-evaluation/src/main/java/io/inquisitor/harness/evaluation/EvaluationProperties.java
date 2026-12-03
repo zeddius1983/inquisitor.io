@@ -35,9 +35,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param model   the judge model name; required when {@code enabled}
  * @param baseUrl the judge model's OpenAI-compatible base URL, or {@code null} to reuse the actor's
  * @param apiKey  the judge model's API key, or {@code null} to reuse the actor's
- * @param failOn  which judge rulings fail a step the actor passed: {@code none} (default),
- *                the judge only scores; {@code contradicted}, a PASS the judge classifies
- *                CONTRADICTED fails the step
+ * @param failOn  which judge rulings fail a step the actor passed, as a threshold:
+ *                {@code none} (default), the judge only scores; {@code contradicted},
+ *                {@code unsupported} or {@code partially-grounded}, a PASS the judge
+ *                classifies in that category or worse fails the step
  */
 @ConfigurationProperties("inquisitor.harness.evaluation")
 public record EvaluationProperties(

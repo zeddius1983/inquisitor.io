@@ -32,7 +32,7 @@ turns it on.
   - `contradicted`: a PASS the judge classifies CONTRADICTED fails the step.
 - The value is a **threshold**: it names the least severe category that still fails a
   step. A later `unsupported` would mean UNSUPPORTED or CONTRADICTED, and can be added
-  without breaking anyone. Only `none` and `contradicted` ship now.
+  without breaking anyone. `unsupported` and `partially-grounded` were added after review (decision 4).
 - It goes in `EvaluationProperties` as a new component (`@DefaultValue("none")`,
   null → `NONE`). A source-compatible constructor keeps the old 4-argument shape, as
   for the harness properties.
@@ -154,3 +154,7 @@ Same setup as the Nemotron series: Nemotron actor, Qwen3.8-27B judge,
 2. **Switch:** property only; no Gradle `evaluate` task option.
 3. **Second judge opinion before overruling:** not yet. Revisit if the measurement
    shows false overrules.
+4. **Stricter levels (follow-up, 2026-12-03):** `unsupported` and `partially-grounded`
+   ship too, with the same threshold reading: `unsupported` fails UNSUPPORTED or
+   CONTRADICTED, `partially-grounded` fails anything but GROUNDED. `contradicted` stays
+   the recommended level in the docs.

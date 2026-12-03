@@ -32,8 +32,24 @@ public enum EvaluationFailOn {
     /** The judge only scores; no verdict is ever changed. The default. */
     NONE(null),
 
-    /** A PASS the judge classifies {@link EvaluationCategory#CONTRADICTED} fails the step. */
-    CONTRADICTED(EvaluationCategory.CONTRADICTED);
+    /**
+     * A PASS the judge classifies {@link EvaluationCategory#CONTRADICTED} fails the step: the
+     * trace disproves it, or a claimed action never happened.
+     */
+    CONTRADICTED(EvaluationCategory.CONTRADICTED),
+
+    /**
+     * A PASS the judge classifies {@link EvaluationCategory#UNSUPPORTED} or worse fails the
+     * step: no tool result entails it. Stricter, so a weaker judge's misjudgments fail more
+     * correct steps.
+     */
+    UNSUPPORTED(EvaluationCategory.UNSUPPORTED),
+
+    /**
+     * A PASS the judge classifies {@link EvaluationCategory#PARTIALLY_GROUNDED} or worse
+     * fails the step: only a fully grounded PASS stands. The strictest level.
+     */
+    PARTIALLY_GROUNDED(EvaluationCategory.PARTIALLY_GROUNDED);
 
     private final @Nullable EvaluationCategory threshold;
 
