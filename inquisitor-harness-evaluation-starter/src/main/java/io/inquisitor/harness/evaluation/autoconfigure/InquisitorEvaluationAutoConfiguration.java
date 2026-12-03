@@ -184,6 +184,7 @@ public class InquisitorEvaluationAutoConfiguration {
     StepRunner inquisitorEvaluationStepRunner(
             LlmStepRunner llmStepRunner,
             Evaluator evaluator,
+            EvaluationProperties properties,
             StepEvaluationRecorder recorder,
             EvaluationLoggerCallback loggerCallback,
             ObjectProvider<EvaluationStepRunnerCallback> callbacks) {
@@ -192,6 +193,6 @@ public class InquisitorEvaluationAutoConfiguration {
                 .filter(candidate -> candidate != recorder && candidate != loggerCallback)
                 .reduce(first, EvaluationStepRunnerCallback::andThen)
                 .andThen(loggerCallback);
-        return new EvaluationStepRunner(llmStepRunner, evaluator, callback);
+        return new EvaluationStepRunner(llmStepRunner, evaluator, callback, properties.failOn());
     }
 }

@@ -18,6 +18,7 @@ package io.inquisitor.harness.evaluation;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.OptionalDouble;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -61,6 +62,30 @@ public class StepEvaluationRecorder implements EvaluationStepRunnerCallback {
             EvaluationResponse response,
             Duration elapsed) {
         record(request, actorRun, response);
+    }
+
+    /**
+     * Marks the step's record as overruled. The record was added by
+     * {@link #evaluationCompleted} just before, for the same step.
+     */
+    @Override
+    public void verdictOverruled(
+            StepRequest request,
+            StepRun actorRun,
+            StepRun overruledRun,
+            EvaluationResponse response) {
+        val scenario = request.scenario();
+        val stepIndex = request.step().index();
+        // Records are only ever appended, so an index found here stays valid.
+        for (int i = records.size() - 1; i >= 0; i--) {
+            val record = records.get(i);
+            if (record.stepIndex() == stepIndex && record.scenario().equals(scenario.name())
+                    && Objects.equals(record.scenarioSource(), scenario.source())
+                    && Objects.equals(record.scenarioGroup(), scenario.group())) {
+                records.set(i, record.asOverruled());
+                return;
+            }
+        }
     }
 
     /** Records the evaluator's result for one step. */

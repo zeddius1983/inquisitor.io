@@ -139,6 +139,9 @@ public class MarkdownReportRenderer implements EvaluationReportRenderer {
                     .append("\" — ").append(step.category()).append('\n')
                     .append("- Actor verdict: ").append(step.outcome()).append(" — ")
                     .append(step.reasoning()).append('\n');
+            if (step.overruled()) {
+                out.append("- **Overruled by the judge:** the step failed.\n");
+            }
             if (!step.evidence().isEmpty()) {
                 out.append("- Actor evidence: ").append(String.join("; ", step.evidence())).append('\n');
             }

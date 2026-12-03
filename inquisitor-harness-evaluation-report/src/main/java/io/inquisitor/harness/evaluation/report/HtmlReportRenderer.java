@@ -199,7 +199,7 @@ public class HtmlReportRenderer implements EvaluationReportRenderer {
         for (val step : scenario.steps()) {
             body.append("<tr><td>").append(step.stepIndex()).append('/').append(step.stepCount())
                     .append("</td><td>").append(escape(step.stepTitle()))
-                    .append("</td><td>").append(outcomeCell(step.outcome()))
+                    .append("</td><td>").append(outcomeCell(step))
                     .append("</td><td>").append(categoryCell(step))
                     .append("</td><td>").append(step.evaluated()
                             ? colored(step.score(), ReportFormats.percent(step.score()))
@@ -285,6 +285,9 @@ public class HtmlReportRenderer implements EvaluationReportRenderer {
                 .append(escape(String.valueOf(step.category()))).append("</summary>\n")
                 .append("<p><b>Actor verdict:</b> ").append(step.outcome()).append(" &mdash; ")
                 .append(escape(step.reasoning())).append("</p>\n");
+        if (step.overruled()) {
+            out.append("<p><b class=\"bad\">Overruled by the judge:</b> the step failed.</p>\n");
+        }
         if (!step.evidence().isEmpty()) {
             out.append("<p><b>Actor evidence:</b> ")
                     .append(escape(String.join("; ", step.evidence()))).append("</p>\n");
@@ -331,8 +334,11 @@ public class HtmlReportRenderer implements EvaluationReportRenderer {
         };
     }
 
-    private static String outcomeCell(Outcome outcome) {
-        return outcome == Outcome.PASS
+    private static String outcomeCell(StepEvaluationRecord step) {
+        if (step.overruled()) {
+            return "<span class=\"bad\">FAIL</span> <span class=\"dim\">(actor PASS, overruled)</span>";
+        }
+        return step.outcome() == Outcome.PASS
                 ? "<span class=\"ok\">PASS</span>"
                 : "<span class=\"bad\">FAIL</span>";
     }

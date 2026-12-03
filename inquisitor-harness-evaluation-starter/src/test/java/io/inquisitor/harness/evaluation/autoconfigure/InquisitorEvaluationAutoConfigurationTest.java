@@ -17,13 +17,18 @@
 package io.inquisitor.harness.evaluation.autoconfigure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import io.inquisitor.harness.autoconfigure.InquisitorHarnessAutoConfiguration;
+import io.inquisitor.harness.evaluation.EvaluationFailOn;
+import io.inquisitor.harness.evaluation.EvaluationProperties;
 import io.inquisitor.harness.evaluation.EvaluationStepRunner;
 import io.inquisitor.harness.evaluation.EvaluationStepRunnerCallback;
 import io.inquisitor.harness.evaluation.StepEvaluationRecorder;
@@ -44,6 +49,7 @@ import io.inquisitor.harness.model.StepVerdict;
 import lombok.val;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.evaluation.EvaluationResponse;
 import org.springframework.ai.evaluation.Evaluator;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -150,5 +156,48 @@ class InquisitorEvaluationAutoConfigurationTest {
     void failsFastWhenEnabledWithoutAJudgeModel() {
         runner.withPropertyValues("inquisitor.harness.evaluation.enabled=true")
                 .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void failOnDefaultsToNoneAndBindsContradicted() {
+        val enabled = runner.withPropertyValues(
+                "inquisitor.harness.evaluation.enabled=true",
+                "inquisitor.harness.evaluation.model=judge-model",
+                "inquisitor.harness.evaluation.base-url=http://localhost:9999",
+                "inquisitor.harness.evaluation.api-key=test-key");
+        enabled.run(context -> assertThat(context.getBean(EvaluationProperties.class).failOn())
+                .isEqualTo(EvaluationFailOn.NONE));
+        enabled.withPropertyValues("inquisitor.harness.evaluation.fail-on=contradicted")
+                .run(context -> assertThat(context.getBean(EvaluationProperties.class).failOn())
+                        .isEqualTo(EvaluationFailOn.CONTRADICTED));
+        enabled.withPropertyValues("inquisitor.harness.evaluation.fail-on=sometimes")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void theConfiguredFailOnReachesTheEvaluationRunner() {
+        val scenario = new Scenario("Transfer", "", List.of(new Step(1, "Verify", "read both accounts")), null);
+        val actor = mock(LlmStepRunner.class);
+        when(actor.run(any())).thenReturn(new StepRun(
+                new StepVerdict(Outcome.PASS, "Carol has 1250", List.of()), List.of(), Duration.ZERO));
+        Evaluator judge = request -> new EvaluationResponse(false, 0.0f, "no GET call in the trace",
+                Map.of("category", "CONTRADICTED"));
+        val enabled = runner
+                .withBean(LlmStepRunner.class, () -> actor)
+                .withBean(Evaluator.class, () -> judge)
+                .withPropertyValues(
+                        "inquisitor.harness.evaluation.enabled=true",
+                        "inquisitor.harness.evaluation.model=judge-model");
+
+        enabled.withPropertyValues("inquisitor.harness.evaluation.fail-on=contradicted").run(context -> {
+            val run = context.getBean(StepRunner.class)
+                    .run(StepRequest.of("conv", scenario, scenario.steps().getFirst()));
+            assertThat(run.verdict().outcome()).isEqualTo(Outcome.FAIL);
+            assertThat(context.getBean(StepEvaluationRecorder.class).records())
+                    .singleElement().satisfies(record -> assertThat(record.overruled()).isTrue());
+        });
+        enabled.run(context -> assertThat(context.getBean(StepRunner.class)
+                .run(StepRequest.of("conv", scenario, scenario.steps().getFirst())).verdict().outcome())
+                .isEqualTo(Outcome.PASS));
     }
 }

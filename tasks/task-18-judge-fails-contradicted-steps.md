@@ -1,6 +1,6 @@
 # Task 18 — Let the judge fail a contradicted PASS (opt-in)
 
-> Status: **📋 reviewed (2026-12-03) — ready to implement.** Independent of
+> Status: **✅ implemented (2026-12-03).** The live measurement below is still to run. Independent of
 > [task 16](task-16-verdict-tool.md) and [task 17](task-17-step-loop-limit.md).
 
 ## Why
