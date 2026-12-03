@@ -163,7 +163,7 @@ the environment with `--no-configuration-cache`.
 - The fault-detection runs gave the option nothing to do: this time the actor made the
   calls, so it didn't re-test the morning's missed `TRANSFER_CREDIT_DROPPED`.
 - `unsupported` and `partially-grounded` were not measured: the judge produced only one
-  UNSUPPORTED and no PARTIALLY_GROUNDED rating on a PASS in these runs.
+  UNSUPPORTED rating, on an actor FAIL, and no UNSUPPORTED or PARTIALLY_GROUNDED rating on a PASS in these runs.
 - The first `tool` run's numbers are from notes; its log was lost in a machine reboot.
 
 ## Acceptance
