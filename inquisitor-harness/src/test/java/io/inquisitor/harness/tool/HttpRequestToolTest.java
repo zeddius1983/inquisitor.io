@@ -50,6 +50,10 @@ class HttpRequestToolTest {
             val received = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             respond(exchange, 201, received);
         });
+        server.createContext("/query", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            respond(exchange, 200, "query=[" + exchange.getRequestURI().getQuery() + "]");
+        });
         server.createContext("/headers", exchange -> {
             val requestId = exchange.getRequestHeaders().getFirst("X-Request-Id");
             val contentType = exchange.getRequestHeaders().getFirst("Content-Type");
@@ -187,6 +191,14 @@ class HttpRequestToolTest {
         assertThat(tool.httpRequest(null, "GET", null, null, null))
                 .startsWith("Tool error: the path argument is missing. The request was not sent.")
                 .contains("e.g. /accounts/42");
+    }
+
+    @Test
+    void keepsTrailingWhitespaceThatBelongsToAQueryValue() {
+        // The trailing space belongs to the owner value and must reach the application.
+        assertThat(tool.httpRequest(null, "GET", " /query?owner=Jackie ", null, null))
+                .contains("HTTP 200")
+                .contains("query=[owner=Jackie ]");
     }
 
     @Test

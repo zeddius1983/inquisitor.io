@@ -92,7 +92,9 @@ public class HttpRequestTool {
             return rejection;
         }
         try {
-            return send(target, method.strip().toUpperCase(Locale.ROOT), path.strip(), body, headers);
+            // Only leading whitespace is dropped: a path never starts with a space, but a
+            // trailing one can belong to a raw query value (?owner=Jackie ).
+            return send(target, method.strip().toUpperCase(Locale.ROOT), path.stripLeading(), body, headers);
         } catch (RuntimeException e) {
             // A failure the checks above didn't foresee (e.g. a malformed Content-Type):
             // still a result the model can read and act on, not an exception.
@@ -118,7 +120,7 @@ public class HttpRequestTool {
             return ToolErrors.rejected("the path argument is missing", notSent,
                     "Call httpRequest again with path set to the request path, e.g. /accounts/42.");
         }
-        if (!path.strip().startsWith("/")) {
+        if (!path.stripLeading().startsWith("/")) {
             return ToolErrors.rejected("the path '" + path.strip() + "' does not start with /", notSent,
                     "Call httpRequest again with a path that starts with /, e.g. /accounts/42.");
         }
@@ -139,7 +141,7 @@ public class HttpRequestTool {
         return new HttpRequestLogger.Request(
                 ToolErrors.isMissing(target) ? "?" : target.strip(),
                 ToolErrors.isMissing(method) ? "?" : method.strip(),
-                ToolErrors.isMissing(path) ? "?" : path.strip(),
+                ToolErrors.isMissing(path) ? "?" : path.stripLeading(),
                 Map.of(),
                 body);
     }
