@@ -193,6 +193,8 @@ mode, alternating main (v0.8.0) and this PR:
 | PR + retry rule 1 | 38/38 | 37 GROUNDED, 1 CONTRADICTED | 0 | 1, recovered |
 | PR + retry rule 2 | 38/38 | 38 GROUNDED | 0 | 2, recovered |
 | PR + retry rule 3 | 37/38, 1 FAIL | 37 GROUNDED | 0 | 0 |
+| PR + retry rule + tool convention 1 | 38/38 | 38 GROUNDED | 0 | 0 |
+| PR + retry rule + tool convention 2 | 38/38 | 38 GROUNDED | 0 | 0 |
 
 - **The retry path worked once, as designed.** In PR 2 the model sent a `TRUNCATE`
   statement to `sqlScript`, got `Tool error: Invalid SQL script name ...: it must be a
@@ -215,5 +217,8 @@ mode, alternating main (v0.8.0) and this PR:
   judge rated that FAIL GROUNDED. The judge prompt now also states that `httpRequest`
   takes raw paths and encodes them itself. The general fix, giving the judge every tool's
   description, is [task 21](task-21-judge-sees-tool-descriptions.md).
+- **With the tool-convention sentence**, the `Jackie%20C` retry step was GROUNDED in
+  both runs (2 of 2), and both runs were fully grounded. Before: CONTRADICTED in 4 of the
+  6 runs where the actor passed it.
 - Tool errors: 4 in the PR runs (the model sent a statement to `sqlScript`), all
   recovered with `sqlQuery` within the step and rated GROUNDED.
