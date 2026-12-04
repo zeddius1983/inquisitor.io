@@ -120,6 +120,10 @@ for s in steps:
         if last_assistant >= 0:
             for c in msgs[last_assistant].get("tool_calls") or []:
                 answered[c["id"]] = c["function"]["name"]
+        # Results of one batch of calls: a success only recovers an error the model had
+        # already seen and retried after (state "retried"), never a sibling in the same
+        # batch. New errors are added after, so this batch's successes can't recover them.
+        new_errors, batch_succeeded = [], False
         for m in msgs[last_assistant + 1:]:
             if m["role"] != "tool":
                 continue
@@ -127,14 +131,17 @@ for s in steps:
             text = content.lstrip('"')
             tool = answered.get(m.get("tool_call_id"), "?")
             if text.startswith("Tool error"):
-                tool_errors.append([step_title(s["title"]), tool, text[:100], "not retried"])
-                pending_errors[len(tool_errors)] = tool_errors[-1]
+                new_errors.append([step_title(s["title"]), tool, text[:100], "not retried"])
             elif tool != VERDICT_TOOL:
-                # A later successful call, with any tool: the model may switch tools to
-                # recover (e.g. sqlQuery after sqlScript rejected a statement).
-                for error in pending_errors.values():
-                    error[3] = "recovered"
-                pending_errors.clear()
+                batch_succeeded = True
+        if batch_succeeded:
+            # A successful call with any tool counts: the model may switch tools to
+            # recover (e.g. sqlQuery after sqlScript rejected a statement).
+            for key in [k for k, error in pending_errors.items() if error[3] == "retried"]:
+                pending_errors.pop(key)[3] = "recovered"
+        for error in new_errors:
+            tool_errors.append(error)
+            pending_errors[len(tool_errors)] = error
         for c in tcs(rep):
             try:
                 a = json.loads(c["arguments"])
