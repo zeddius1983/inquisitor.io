@@ -331,7 +331,10 @@ core.
 The judge sees every call the actor made: the built-in tools, your own `ToolCallback`
 beans, and the tools of `ToolCallbackProvider` beans, MCP's included. A call that fails
 is recorded too, with its error. Provider beans are not replaced, so code that injects
-one by its concrete type, such as `SyncMcpToolCallbackProvider`, keeps working.
+one by its concrete type, such as `SyncMcpToolCallbackProvider`, keeps working. The
+judge is told that the actor may retry: a failed or rejected call that the actor then
+repeated correctly doesn't count against its verdict, but a claim built on the failed
+result does.
 
 By default the judge only scores: a verdict it disproves still passes the test. To let
 it fail such a step, set `fail-on`:

@@ -402,6 +402,16 @@ see [roadmap.md](roadmap.md); for stable repo context see
   work. The evaluation starter contributes the recording decorator. `RecordingToolCallback`
   also records a call that throws, with the exception as its result, so the judge sees
   failed calls of custom tools as well.
+- **The judge is told that a corrected attempt is not a contradiction.** With
+  Qwen3.5-4B as the actor, "Confirm every account exists" first queried
+  `?owner=Jackie%20C` (encoding the space itself, so the tool encoded it twice and found
+  nothing), then retried with `?owner=Jackie C` and found the account. The PASS was
+  right, but the Nemotron judge ruled it CONTRADICTED in 3 of 4 runs, citing the failed
+  first lookup. Under `fail-on: contradicted` that fails a correct step, and recording
+  tool errors and failed calls (above) makes such traces more common. The judge prompt
+  now says calls are in order, the agent may retry, and a failed, empty or rejected call
+  the agent repeated correctly is superseded by the later one; a claim that relies on the
+  failed result is still a contradiction.
 - **Synthetic verdicts are not audited.** When the actor's response is empty or
   unparseable, `LlmStepRunner` fabricates the FAIL (now marked `StepRun.synthetic`);
   the first real run showed the judge "contradicting" such a verdict — technically

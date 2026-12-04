@@ -178,3 +178,29 @@ Qwen4-35B-A3B actor, Nemotron judge, `tool` mode:
   provider tools recorded (it does still get `ToolCallback` beans recorded, as before).
 - **Analysis script:** reports tool calls missing a required argument (from each tool's
   schema in the request) and tool errors, with whether the model retried and recovered.
+
+## Measurement and follow-up (2026-12-04)
+
+Qwen3.5-4B (Q8_0) actor, Nemotron-3.5-Bolt judge, `ExplicitScenarioSuiteTest`, `tool`
+mode, alternating main (v0.8.0) and this PR:
+
+| Run | Tests | Judge | Missing args | Tool errors |
+|---|---|---|---|---|
+| main 1 | 38/38 | 37 GROUNDED, 1 CONTRADICTED | 0 | 0 |
+| PR 1 | 38/38 | 37 GROUNDED, 1 CONTRADICTED | 0 | 0 |
+| main 2 | 38/38 | 37 GROUNDED, 1 CONTRADICTED | 0 | 0 |
+| PR 2 | 38/38 | 38 GROUNDED | 0 | 1, recovered |
+
+- **The retry path worked once, as designed.** In PR 2 the model sent a `TRUNCATE`
+  statement to `sqlScript`, got `Tool error: Invalid SQL script name ...: it must be a
+  .sql file.`, and two seconds later ran it with `sqlQuery`. The step passed, and the
+  judge rated it GROUNDED.
+- **No missing arguments** in 152 steps; the explicit scenarios spell out every request.
+- **Judge false positive on a corrected attempt.** Every run, "Confirm every account
+  exists" first looked up `?owner=Jackie%20C` (found nothing, as the space was encoded
+  twice) and then `?owner=Jackie C` (found the account). The PASS was correct, but the
+  judge ruled it CONTRADICTED in 3 of 4 runs. Fix: the judge prompt now says a failed,
+  empty or rejected call the agent repeated correctly is superseded by the later one
+  (see `docs/decisions.md`).
+- The analysis script counts a tool error as recovered when any later call in the step
+  succeeds, since the model may switch tools to recover.

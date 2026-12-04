@@ -15,7 +15,7 @@ last message is a user message) and reports:
   - malformed arguments:  tool-call arguments that are not a JSON object
   - missing arguments:    tool calls without an argument their tool's schema requires
   - tool errors:          tool results starting with "Tool error" (the tool rejected the
-                          call), and whether the step's next call to that tool succeeded
+                          call), and whether a later call in the step (any tool) succeeded
   - verdict tool (tool mode only): steps ended without submitVerdict, steps with
     several verdict calls, steps whose last reply is plain text
   - prompt/completion tokens and model time
@@ -128,9 +128,13 @@ for s in steps:
             tool = answered.get(m.get("tool_call_id"), "?")
             if text.startswith("Tool error"):
                 tool_errors.append([step_title(s["title"]), tool, text[:100], "not retried"])
-                pending_errors[tool] = tool_errors[-1]
-            elif tool in pending_errors:
-                pending_errors.pop(tool)[3] = "recovered"
+                pending_errors[len(tool_errors)] = tool_errors[-1]
+            elif tool != VERDICT_TOOL:
+                # A later successful call, with any tool: the model may switch tools to
+                # recover (e.g. sqlQuery after sqlScript rejected a statement).
+                for error in pending_errors.values():
+                    error[3] = "recovered"
+                pending_errors.clear()
         for c in tcs(rep):
             try:
                 a = json.loads(c["arguments"])
@@ -140,8 +144,10 @@ for s in steps:
                 absent = sorted(k for k in required.get(c["name"], ()) if a.get(k) in (None, ""))
                 if absent:
                     missing_args.append((step_title(s["title"]), c["name"], absent))
-            if c["name"] in pending_errors and pending_errors[c["name"]][3] == "not retried":
-                pending_errors[c["name"]][3] = "retried"
+            if c["name"] != VERDICT_TOOL:
+                for error in pending_errors.values():
+                    if error[3] == "not retried":
+                        error[3] = "retried"
         body = rep.get("reply") or {}
         prompt_tok += body.get("prompt_tokens") or 0
         compl_tok += body.get("completion_tokens") or 0
