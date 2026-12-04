@@ -334,7 +334,9 @@ is recorded too, with its error. Provider beans are not replaced, so code that i
 one by its concrete type, such as `SyncMcpToolCallbackProvider`, keeps working. The
 judge is told that the actor may retry: a failed or rejected call that the actor then
 repeated correctly doesn't count against its verdict, but a claim built on the failed
-result does.
+result does. It is also told that `httpRequest` takes raw paths and encodes them
+itself, so it doesn't mistake a correct `?owner=Jackie C` for a deviation from a
+percent-encoded `Jackie%20C`.
 
 By default the judge only scores: a verdict it disproves still passes the test. To let
 it fail such a step, set `fail-on`:

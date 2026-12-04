@@ -190,6 +190,9 @@ mode, alternating main (v0.8.0) and this PR:
 | PR 1 | 38/38 | 37 GROUNDED, 1 CONTRADICTED | 0 | 0 |
 | main 2 | 38/38 | 37 GROUNDED, 1 CONTRADICTED | 0 | 0 |
 | PR 2 | 38/38 | 38 GROUNDED | 0 | 1, recovered |
+| PR + retry rule 1 | 38/38 | 37 GROUNDED, 1 CONTRADICTED | 0 | 1, recovered |
+| PR + retry rule 2 | 38/38 | 38 GROUNDED | 0 | 2, recovered |
+| PR + retry rule 3 | 37/38, 1 FAIL | 37 GROUNDED | 0 | 0 |
 
 - **The retry path worked once, as designed.** In PR 2 the model sent a `TRUNCATE`
   statement to `sqlScript`, got `Tool error: Invalid SQL script name ...: it must be a
@@ -204,3 +207,13 @@ mode, alternating main (v0.8.0) and this PR:
   (see `docs/decisions.md`).
 - The analysis script counts a tool error as recovered when any later call in the step
   succeeds, since the model may switch tools to recover.
+- **The retry rule alone wasn't enough.** With it, the judge still contradicted the
+  `Jackie%20C` retry once in two passing runs, now calling the raw `Jackie C` "a
+  different request than the step instruction specifies": it never sees the actor's tool
+  conventions, so it took `%20` for the correct form. In the third run the actor encoded
+  all three owners, didn't retry, and failed the step on a bug that doesn't exist; the
+  judge rated that FAIL GROUNDED. The judge prompt now also states that `httpRequest`
+  takes raw paths and encodes them itself. The general fix, giving the judge every tool's
+  description, is [task 21](task-21-judge-sees-tool-descriptions.md).
+- Tool errors: 4 in the PR runs (the model sent a statement to `sqlScript`), all
+  recovered with `sqlQuery` within the step and rated GROUNDED.

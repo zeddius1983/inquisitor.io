@@ -45,6 +45,9 @@ class StepEvaluatorPromptTest {
                 .contains("judge the claim against the latest relevant result")
                 .contains("An earlier\nattempt the agent corrected is not a contradiction")
                 .contains("a claim that relies on\nthe failed result is")
+                // The judge knows the HTTP tool encodes paths itself, so the raw retry is right.
+                .contains("takes raw, unencoded paths")
+                .contains("the raw form\nis the correct request")
                 // The trace keeps both calls, in order.
                 .contains("#0 httpRequest(").contains("#1 httpRequest(");
     }

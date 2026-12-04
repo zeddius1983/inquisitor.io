@@ -64,6 +64,12 @@ public class StepEvaluator implements Evaluator {
             attempt the agent corrected is not a contradiction, but a claim that relies on
             the failed result is.
 
+            Judge tool arguments by each tool's own conventions, not by how the step text
+            writes them. The httpRequest tool takes raw, unencoded paths and query values
+            (/accounts?owner=Jackie C) and URL-encodes them itself, so a value the agent
+            percent-encoded (Jackie%20C) is encoded twice and matches nothing; the raw form
+            is the correct request.
+
             STEP INSTRUCTION:
             <<userText>>
 

@@ -411,7 +411,14 @@ see [roadmap.md](roadmap.md); for stable repo context see
   tool errors and failed calls (above) makes such traces more common. The judge prompt
   now says calls are in order, the agent may retry, and a failed, empty or rejected call
   the agent repeated correctly is superseded by the later one; a claim that relies on the
-  failed result is still a contradiction.
+  failed result is still a contradiction. That alone wasn't enough: in a follow-up run
+  the judge again ruled the step CONTRADICTED, now saying the raw `Jackie C` retry was "a
+  different request than the step instruction specifies". The judge never sees the
+  actor's tool conventions, so it took `%20` for the correct form. The judge prompt now
+  states the one convention that matters here: `httpRequest` takes raw paths and encodes
+  them itself, so the raw form is the correct request. This puts knowledge of a built-in
+  tool into the evaluation module; giving the judge every tool's description instead,
+  custom tools included, is task 21.
 - **Synthetic verdicts are not audited.** When the actor's response is empty or
   unparseable, `LlmStepRunner` fabricates the FAIL (now marked `StepRun.synthetic`);
   the first real run showed the judge "contradicting" such a verdict — technically
