@@ -18,6 +18,7 @@ package io.inquisitor.harness.tool;
 
 import java.net.URI;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -40,8 +41,17 @@ import org.springframework.web.client.RestClientException;
  * <p>Error status codes (4xx/5xx) are returned to the model as data, not thrown —
  * a 404 or 422 is often the expected outcome of a step. Connection failures are
  * returned as a readable error string.
+ *
+ * <p>Arguments are checked before anything is sent: a missing or unsupported
+ * {@code method}, a missing {@code path} or one without a leading {@code /}, and an
+ * unknown {@code target} are returned as a {@linkplain ToolErrors tool error} that says
+ * how to call again, so the model can correct the call within the step.
  */
 public class HttpRequestTool {
+
+    /** The methods the tool sends; anything else is rejected as a tool error. */
+    private static final List<String> METHODS = List.of("GET", "POST", "PUT", "PATCH", "DELETE");
+    private static final String METHODS_TEXT = String.join(", ", METHODS);
 
     private final HttpTargetRegistry registry;
     private final HttpRequestLogger logger;
@@ -74,10 +84,73 @@ public class HttpRequestTool {
                             + "body; when a body is sent without one, application/json is assumed.")
             @Nullable String headers) {
 
+        // Spring AI binds an argument the model left out as null, whatever the schema
+        // says, so the arguments are checked before anything is sent.
+        val rejection = validate(target, method, path);
+        if (rejection != null) {
+            logger.requestFailed(rejectedRequest(target, method, path, body), rejection);
+            return rejection;
+        }
+        try {
+            return send(target, method.strip().toUpperCase(Locale.ROOT), path.strip(), body, headers);
+        } catch (RuntimeException e) {
+            // A failure the checks above didn't foresee (e.g. a malformed Content-Type):
+            // still a result the model can read and act on, not an exception.
+            val error = ToolErrors.unexpected("httpRequest", e);
+            logger.requestFailed(rejectedRequest(target, method, path, body), error);
+            return error;
+        }
+    }
+
+    /** A tool error for arguments the request can't be sent with, or null when they're valid. */
+    private @Nullable String validate(@Nullable String target, @Nullable String method, @Nullable String path) {
+        val notSent = "The request was not sent.";
+        if (ToolErrors.isMissing(method)) {
+            return ToolErrors.rejected("the method argument is missing", notSent,
+                    "Call httpRequest again with method set to one of " + METHODS_TEXT + ".");
+        }
+        val normalizedMethod = method.strip().toUpperCase(Locale.ROOT);
+        if (!METHODS.contains(normalizedMethod)) {
+            return ToolErrors.rejected("the method '" + method.strip() + "' is not supported", notSent,
+                    "Call httpRequest again with method set to one of " + METHODS_TEXT + ".");
+        }
+        if (ToolErrors.isMissing(path)) {
+            return ToolErrors.rejected("the path argument is missing", notSent,
+                    "Call httpRequest again with path set to the request path, e.g. /accounts/42.");
+        }
+        if (!path.strip().startsWith("/")) {
+            return ToolErrors.rejected("the path '" + path.strip() + "' does not start with /", notSent,
+                    "Call httpRequest again with a path that starts with /, e.g. /accounts/42.");
+        }
+        try {
+            registry.resolve(target);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ToolErrors.rejected(
+                    ToolErrors.withoutPeriod(e.getMessage(), "the target could not be resolved"), notSent,
+                    "Call httpRequest again with target set to one of " + registry.names()
+                            + ", or omit it when there is only one.");
+        }
+        return null;
+    }
+
+    /** What is logged for a call that was rejected or failed: the arguments as the model sent them. */
+    private static HttpRequestLogger.Request rejectedRequest(
+            @Nullable String target, @Nullable String method, @Nullable String path, @Nullable String body) {
+        return new HttpRequestLogger.Request(
+                ToolErrors.isMissing(target) ? "?" : target.strip(),
+                ToolErrors.isMissing(method) ? "?" : method.strip(),
+                ToolErrors.isMissing(path) ? "?" : path.strip(),
+                Map.of(),
+                body);
+    }
+
+    private String send(
+            @Nullable String target, String normalizedMethod, String path,
+            @Nullable String body, @Nullable String headers) {
+
         val httpTarget = registry.resolve(target);
         val targetName = resolvedTargetName(target);
         val targetHost = targetHost(httpTarget, targetName);
-        val normalizedMethod = method.strip().toUpperCase(Locale.ROOT);
         val httpMethod = HttpMethod.valueOf(normalizedMethod);
         val client = RestClient.builder().baseUrl(httpTarget.baseUrl()).build();
 

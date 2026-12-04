@@ -54,6 +54,7 @@ import io.inquisitor.harness.tool.HttpTarget;
 import io.inquisitor.harness.tool.HttpTargetRegistry;
 import io.inquisitor.harness.tool.SqlScriptTool;
 import io.inquisitor.harness.tool.SqlTool;
+import io.inquisitor.harness.tool.ToolCallbackDecorator;
 import lombok.extern.slf4j.Slf4j;
 import lombok.val;
 import org.jspecify.annotations.Nullable;
@@ -91,7 +92,9 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
  *
  * <p>Tools offered to the model are aggregated from three sources: the built-in
  * {@link HttpRequestTool}/{@link SqlTool}/{@link SqlScriptTool}, any user-supplied {@link ToolCallback}
- * beans, and any {@link ToolCallbackProvider} beans (e.g. MCP).
+ * beans, and any {@link ToolCallbackProvider} beans (e.g. MCP). The tools of each provider
+ * pass through any {@link ToolCallbackDecorator} beans (the evaluation starter records
+ * their calls that way).
  */
 // Ordered after the OpenAI model autoconfig so the ChatModel bean exists before our
 // @ConditionalOnBean(ChatModel.class) is evaluated (afterName avoids a hard dependency).
@@ -241,6 +244,7 @@ public class InquisitorHarnessAutoConfiguration {
             InquisitorHarnessProperties properties,
             ObjectProvider<ToolCallback> toolCallbacks,
             ObjectProvider<ToolCallbackProvider> toolCallbackProviders,
+            ObjectProvider<ToolCallbackDecorator> toolCallbackDecorators,
             ObjectProvider<Advisor> advisors,
             ModelRegistry models) {
 
@@ -249,9 +253,18 @@ public class InquisitorHarnessAutoConfiguration {
         // MCP). Spring AI's unified defaultTools(Object...) takes callbacks and providers
         // alike. When the evaluation starter is active it has already decorated each
         // ToolCallback bean to record calls; the core is unaware of that here.
+        //
+        // Provider beans can't be replaced the same way: code injects them by concrete
+        // type (SyncMcpToolCallbackProvider), so their tools are decorated here instead,
+        // by any ToolCallbackDecorator beans (the evaluation starter contributes one).
+        val decorator = toolCallbackDecorators.orderedStream()
+                .reduce((first, second) -> callback -> second.decorate(first.decorate(callback)))
+                .orElse(null);
         val tools = new ArrayList<>();
         toolCallbacks.orderedStream().forEach(tools::add);
-        toolCallbackProviders.orderedStream().forEach(tools::add);
+        toolCallbackProviders.orderedStream()
+                .map(provider -> decorator == null ? provider : ToolCallbackDecorator.decorating(provider, decorator))
+                .forEach(tools::add);
 
         // Built-in advisors first, then any contributed by the context (e.g. the optional
         // OpenAPI-discovery plugin's OpenApiAdvisor), in Advisor#getOrder() order. With no

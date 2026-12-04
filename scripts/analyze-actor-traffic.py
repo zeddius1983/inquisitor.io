@@ -13,6 +13,9 @@ last message is a user message) and reports:
   - intent mismatches:    the reasoning says it will call a tool, the reply has none
   - argument naming:      real parameter names vs arg0..argN
   - malformed arguments:  tool-call arguments that are not a JSON object
+  - missing arguments:    tool calls without an argument their tool's schema requires
+  - tool errors:          tool results starting with "Tool error" (the tool rejected the
+                          call), and whether the step's next call to that tool succeeded
   - verdict tool (tool mode only): steps ended without submitVerdict, steps with
     several verdict calls, steps whose last reply is plain text
   - prompt/completion tokens and model time
@@ -84,6 +87,7 @@ def tcs(rep):
 
 
 zero_call, repeats, mismatches, malformed = [], [], [], []
+missing_args, tool_errors = [], []
 no_verdict, several_verdicts, text_endings = [], [], []
 verdict_mode_steps = 0
 arg_names = Counter()
@@ -105,7 +109,39 @@ for s in steps:
             several_verdicts.append((step_title(s["title"]), verdicts))
         if not tcs(s["turns"][-1][1]):
             text_endings.append(step_title(s["title"]))
+    required = {t["function"]["name"]: set((t["function"].get("parameters") or {}).get("required") or [])
+                for t in s["turns"][0][0]["body"].get("tools") or []}
+    pending_errors = {}
     for req, rep in s["turns"]:
+        msgs = req["body"]["messages"]
+        # The tool results this request adds: the tool messages after the last assistant message.
+        last_assistant = max((i for i, m in enumerate(msgs) if m["role"] == "assistant"), default=-1)
+        answered = {}
+        if last_assistant >= 0:
+            for c in msgs[last_assistant].get("tool_calls") or []:
+                answered[c["id"]] = c["function"]["name"]
+        for m in msgs[last_assistant + 1:]:
+            if m["role"] != "tool":
+                continue
+            content = m.get("content") if isinstance(m.get("content"), str) else json.dumps(m.get("content"))
+            text = content.lstrip('"')
+            tool = answered.get(m.get("tool_call_id"), "?")
+            if text.startswith("Tool error"):
+                tool_errors.append([step_title(s["title"]), tool, text[:100], "not retried"])
+                pending_errors[tool] = tool_errors[-1]
+            elif tool in pending_errors:
+                pending_errors.pop(tool)[3] = "recovered"
+        for c in tcs(rep):
+            try:
+                a = json.loads(c["arguments"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(a, dict):
+                absent = sorted(k for k in required.get(c["name"], ()) if a.get(k) in (None, ""))
+                if absent:
+                    missing_args.append((step_title(s["title"]), c["name"], absent))
+            if c["name"] in pending_errors and pending_errors[c["name"]][3] == "not retried":
+                pending_errors[c["name"]][3] = "retried"
         body = rep.get("reply") or {}
         prompt_tok += body.get("prompt_tokens") or 0
         compl_tok += body.get("completion_tokens") or 0
@@ -156,3 +192,9 @@ else:
 print(f"\nmalformed tool arguments ({len(malformed)}):")
 for t, a in malformed:
     print(f"  - {t}: {a}")
+print(f"\ntool calls missing a required argument ({len(missing_args)}):")
+for t, name, absent in missing_args:
+    print(f"  - {t}: {name} without {absent}")
+print(f"\ntool errors ({len(tool_errors)}; recovered {sum(e[3] == 'recovered' for e in tool_errors)}):")
+for t, name, text, state in tool_errors:
+    print(f"  - [{state}] {t}: {name}: {text}")

@@ -34,6 +34,7 @@ import io.inquisitor.harness.executor.StepRunner;
 import io.inquisitor.harness.logging.ModelMetadataAdvisor;
 import io.inquisitor.harness.logging.ModelRegistry;
 import io.inquisitor.harness.logging.ModelRole;
+import io.inquisitor.harness.tool.ToolCallbackDecorator;
 import lombok.val;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
@@ -58,7 +59,8 @@ import org.springframework.util.Assert;
 /**
  * Wires step evaluation when {@code inquisitor.harness.evaluation.enabled=true}: a
  * {@link BeanPostProcessor} that decorates every harness {@link ToolCallback} to record
- * its calls, a separate judge model, the {@link StepEvaluator}, a
+ * its calls, a {@link ToolCallbackDecorator} that does the same for the tools of
+ * {@code ToolCallbackProvider} beans (MCP's included), a separate judge model, the {@link StepEvaluator}, a
  * {@link StepEvaluationRecorder}, and a {@link EvaluationStepRunner} that wraps the actor
  * {@link LlmStepRunner} (made {@code @Primary} so the executor uses it). When disabled — or
  * when this starter is absent — none of this loads and the harness runs the plain
@@ -94,6 +96,19 @@ public class InquisitorEvaluationAutoConfiguration {
                         : bean;
             }
         };
+    }
+
+    /**
+     * Records the calls of tools that come from a {@code ToolCallbackProvider} bean (MCP's
+     * included). The harness starter applies it to each provider's tools when it builds
+     * the actor's {@code ChatClient}; the provider beans aren't replaced, because code
+     * injects them by concrete type. A callback that already records is left as it is.
+     */
+    @Bean
+    ToolCallbackDecorator inquisitorRecordingProviderToolDecorator() {
+        return callback -> callback instanceof RecordingToolCallback
+                ? callback
+                : new RecordingToolCallback(callback);
     }
 
     @Bean

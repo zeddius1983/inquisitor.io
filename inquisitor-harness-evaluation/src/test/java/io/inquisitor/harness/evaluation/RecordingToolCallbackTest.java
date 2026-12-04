@@ -17,6 +17,7 @@
 package io.inquisitor.harness.evaluation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.execution.ToolExecutionException;
 
 class RecordingToolCallbackTest {
 
@@ -63,6 +65,53 @@ class RecordingToolCallbackTest {
     void delegatesToolDefinition() {
         val recording = new RecordingToolCallback(new FakeToolCallback("sqlQuery", "x"));
         assertThat(recording.getToolDefinition().name()).isEqualTo("sqlQuery");
+    }
+
+    @Test
+    void recordsACallThatThrowsAndRethrowsTheException() {
+        val ledger = new ArrayList<ToolCallRecord>();
+        val failure = new ToolExecutionException(
+                new FakeToolCallback("notify", "x").getToolDefinition(),
+                new NullPointerException("Cannot invoke \"String.strip()\" because \"recipient\" is null"));
+        val recording = new RecordingToolCallback(new ThrowingToolCallback(failure));
+        val context = new ToolContext(Map.of(TraceKeys.LEDGER, ledger));
+
+        assertThatThrownBy(() -> recording.call("{}", context)).isSameAs(failure);
+
+        assertThat(ledger).singleElement().satisfies(record -> {
+            assertThat(record.toolName()).isEqualTo("notify");
+            assertThat(record.arguments()).isEqualTo("{}");
+            // The tool's own exception, not Spring AI's wrapper.
+            assertThat(record.result()).isEqualTo(
+                    "Tool error: NullPointerException: Cannot invoke \"String.strip()\" because \"recipient\" is null");
+        });
+    }
+
+    @Test
+    void aThrowingCallWithoutALedgerOnlyRethrows() {
+        val failure = new IllegalStateException("boom");
+        val recording = new RecordingToolCallback(new ThrowingToolCallback(failure));
+
+        assertThatThrownBy(() -> recording.call("{}", new ToolContext(Map.of()))).isSameAs(failure);
+    }
+
+    /** A {@link ToolCallback} that always throws the given exception. */
+    private record ThrowingToolCallback(RuntimeException failure) implements ToolCallback {
+
+        @Override
+        public ToolDefinition getToolDefinition() {
+            return ToolDefinition.builder().name("notify").description("notify").inputSchema("{}").build();
+        }
+
+        @Override
+        public String call(String toolInput) {
+            throw failure;
+        }
+
+        @Override
+        public String call(String toolInput, @Nullable ToolContext toolContext) {
+            throw failure;
+        }
     }
 
     /** Minimal {@link ToolCallback} returning a fixed result. */
