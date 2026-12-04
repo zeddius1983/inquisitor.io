@@ -17,8 +17,10 @@
 package io.inquisitor.harness.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.io.IOException;
@@ -47,6 +49,10 @@ class HttpRequestToolTest {
         server.createContext("/echo", exchange -> {
             val received = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             respond(exchange, 201, received);
+        });
+        server.createContext("/query", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            respond(exchange, 200, "query=[" + exchange.getRequestURI().getQuery() + "]");
         });
         server.createContext("/headers", exchange -> {
             val requestId = exchange.getRequestHeaders().getFirst("X-Request-Id");
@@ -131,10 +137,93 @@ class HttpRequestToolTest {
     }
 
     @Test
-    void rejectsUnknownTarget() {
-        assertThatThrownBy(() -> tool.httpRequest("nope", "GET", "/ping", null, null))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Unknown HTTP target 'nope'");
+    void rejectsUnknownTargetAsAToolError() {
+        val response = tool.httpRequest("nope", "GET", "/ping", null, null);
+
+        assertThat(response)
+                .startsWith("Tool error: Unknown HTTP target 'nope'")
+                .contains("The request was not sent.")
+                .contains("target set to one of [app]");
+    }
+
+    @Test
+    void rejectsAMissingMethodWithoutSendingAnything() {
+        val logger = mock(HttpRequestLogger.class);
+        val loggingTool = new HttpRequestTool(registry(), logger);
+
+        // Spring AI passes null for an argument the model left out.
+        val response = loggingTool.httpRequest(null, null, "/ping", null, null);
+
+        assertThat(response).isEqualTo("Tool error: the method argument is missing. The request was not sent. "
+                + "Call httpRequest again with method set to one of GET, POST, PUT, PATCH, DELETE.");
+        verify(logger, never()).requestStarted(any());
+        val logged = ArgumentCaptor.forClass(HttpRequestLogger.Request.class);
+        verify(logger).requestFailed(logged.capture(), eq(response));
+        assertThat(logged.getValue().method()).isEqualTo("?");
+        assertThat(logged.getValue().path()).isEqualTo("/ping");
+    }
+
+    @Test
+    void rejectsABlankMethod() {
+        assertThat(tool.httpRequest(null, "  ", "/ping", null, null))
+                .startsWith("Tool error: the method argument is missing.");
+    }
+
+    @Test
+    void rejectsAnUnsupportedMethodInsteadOfSendingIt() {
+        val logger = mock(HttpRequestLogger.class);
+        val loggingTool = new HttpRequestTool(registry(), logger);
+
+        val response = loggingTool.httpRequest(null, "FETCH", "/ping", null, null);
+
+        assertThat(response).startsWith("Tool error: the method 'FETCH' is not supported. The request was not sent.")
+                .endsWith("one of GET, POST, PUT, PATCH, DELETE.");
+        verify(logger, never()).requestStarted(any());
+    }
+
+    @Test
+    void acceptsAMethodInAnyCase() {
+        assertThat(tool.httpRequest(null, " get ", "/ping", null, null)).contains("HTTP 200");
+    }
+
+    @Test
+    void rejectsAMissingPath() {
+        assertThat(tool.httpRequest(null, "GET", null, null, null))
+                .startsWith("Tool error: the path argument is missing. The request was not sent.")
+                .contains("e.g. /accounts/42");
+    }
+
+    @Test
+    void keepsTrailingWhitespaceThatBelongsToAQueryValue() {
+        // The trailing space belongs to the owner value and must reach the application.
+        assertThat(tool.httpRequest(null, "GET", " /query?owner=Jackie ", null, null))
+                .contains("HTTP 200")
+                .contains("query=[owner=Jackie ]");
+    }
+
+    @Test
+    void rejectsAPathWithoutALeadingSlash() {
+        assertThat(tool.httpRequest(null, "GET", "ping", null, null))
+                .startsWith("Tool error: the path 'ping' does not start with /. The request was not sent.");
+    }
+
+    @Test
+    void returnsAnUnexpectedFailureAsAToolError() {
+        val logger = mock(HttpRequestLogger.class);
+        val loggingTool = new HttpRequestTool(registry(), logger);
+
+        // An unparseable Content-Type fails inside the tool, not at the application.
+        val response = loggingTool.httpRequest(null, "POST", "/echo", "{}", "Content-Type: not a type");
+
+        assertThat(response).startsWith("Tool error: httpRequest failed unexpectedly: InvalidMediaTypeException")
+                .endsWith("Check the arguments and call it again.");
+        verify(logger).requestFailed(any(), eq(response));
+    }
+
+    private static HttpTargetRegistry registry() {
+        val registry = new HttpTargetRegistry();
+        registry.register("app", HttpTarget.of("http://127.0.0.1:" + server.getAddress().getPort()));
+        return registry;
     }
 
     private static void respond(HttpExchange exchange, int status, String body) throws IOException {

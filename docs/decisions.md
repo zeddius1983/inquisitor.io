@@ -78,6 +78,19 @@ see [roadmap.md](roadmap.md); for stable repo context see
   was rejected (it replaces Spring AI's auto-registered advisor); counting in a tool
   decorator doesn't work, because Spring AI turns a tool's exception into a message for
   the model and the loop goes on.
+- **Tool errors as data; the model retries, the harness doesn't.** Spring AI binds an
+  argument the model leaves out as `null`, whatever the schema says, so a GLM-5.3 run that
+  dropped `method` hit a `NullPointerException` in `httpRequest`, and the model read
+  Java's NPE text as the result. The built-in tools now check their arguments first and
+  return `Tool error: <problem>. <what didn't happen> <how to call again>`. A tool error
+  says how to fix the call, never reaches the application, and is logged. The system
+  prompt says a tool error comes from the tool and is not evidence. An unexpected
+  exception inside a tool becomes a tool error too. The harness doesn't re-send calls: it
+  can't guess a missing argument, re-sending a write could apply it twice, and retrying a
+  connection failure would hide a flaky application. The step's model-call limit bounds
+  the model's retries. Only GET, POST, PUT, PATCH and DELETE are accepted, and a path
+  without a leading `/` is rejected rather than fixed, so the harness never guesses what
+  the model meant.
 - **Named registries, no privileged default.** `HttpTargetRegistry` /
   `DataSourceRegistry` are allow-lists: a tool call that omits the name resolves
   only when exactly one entry is registered, else it must name one. The app under
@@ -378,6 +391,34 @@ see [roadmap.md](roadmap.md); for stable repo context see
   is overruled: a FAIL is never turned into a PASS (that could hide a real bug), and
   judge errors still never fail a step.
   The demo keeps `none`, so the fault-detection suites measure the actor alone.
+- **Provider tools are recorded through a decorator, not by replacing beans.** The
+  `BeanPostProcessor` that wraps `ToolCallback` beans in `RecordingToolCallback` can't do
+  the same for `ToolCallbackProvider` beans: code injects MCP's provider by its concrete
+  type (`SyncMcpToolCallbackProvider`), and a replaced bean would break it. Before 0.8.1
+  provider tools weren't recorded at all, so the judge saw "no calls" and rated a correct
+  PASS CONTRADICTED, which `fail-on: contradicted` then failed. Now the harness starter
+  passes each provider's tools through any `ToolCallbackDecorator` beans when it builds
+  the actor `ChatClient`, asking the provider on every call so runtime tool changes still
+  work. The evaluation starter contributes the recording decorator. `RecordingToolCallback`
+  also records a call that throws, with the exception as its result, so the judge sees
+  failed calls of custom tools as well.
+- **The judge is told that a corrected attempt is not a contradiction.** With
+  Qwen3.5-4B as the actor, "Confirm every account exists" first queried
+  `?owner=Jackie%20C` (encoding the space itself, so the tool encoded it twice and found
+  nothing), then retried with `?owner=Jackie C` and found the account. The PASS was
+  right, but the Nemotron judge ruled it CONTRADICTED in 3 of 4 runs, citing the failed
+  first lookup. Under `fail-on: contradicted` that fails a correct step, and recording
+  tool errors and failed calls (above) makes such traces more common. The judge prompt
+  now says calls are in order, the agent may retry, and a failed, empty or rejected call
+  the agent repeated correctly is superseded by the later one; a claim that relies on the
+  failed result is still a contradiction. That alone wasn't enough: in a follow-up run
+  the judge again ruled the step CONTRADICTED, now saying the raw `Jackie C` retry was "a
+  different request than the step instruction specifies". The judge never sees the
+  actor's tool conventions, so it took `%20` for the correct form. The judge prompt now
+  states the one convention that matters here: `httpRequest` takes raw paths and encodes
+  them itself, so the raw form is the correct request. This puts knowledge of a built-in
+  tool into the evaluation module; giving the judge every tool's description instead,
+  custom tools included, is task 21.
 - **Synthetic verdicts are not audited.** When the actor's response is empty or
   unparseable, `LlmStepRunner` fabricates the FAIL (now marked `StepRun.synthetic`);
   the first real run showed the judge "contradicting" such a verdict — technically

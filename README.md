@@ -181,6 +181,28 @@ A model call is one round of the step's tool loop, however many tool calls the r
 holds. Steps in the demo suites need at most about 13. The stopped step is a FAIL that
 says it hit the limit, so the scenario ends there.
 
+## Tool errors and retries
+
+Models sometimes call a tool without a required argument, or with one it can't use. The
+built-in tools check their arguments before doing anything and return a **tool error**
+the model can act on, instead of throwing:
+
+```text
+Tool error: the method argument is missing. The request was not sent. Call httpRequest
+again with method set to one of GET, POST, PUT, PATCH, DELETE.
+```
+
+- `httpRequest` rejects a missing or unsupported `method` (GET, POST, PUT, PATCH and
+  DELETE are supported), a missing `path` or one that doesn't start with `/`, and an
+  unknown `target`. `sqlQuery` and `sqlScript` reject a missing statement or script name,
+  an unknown `datasource`, and a script name they can't find.
+- Nothing reaches the application or the database. The run log shows the rejected call.
+- The system prompt tells the model that a tool error comes from the tool, not the
+  application: correct the arguments and call again. The model retries within the step;
+  the harness never re-sends a call itself. The step model-call limit bounds the retries.
+- Responses from the application, 4xx and 5xx included, and connection failures are not
+  tool errors. They are returned as before, because they are what the test is checking.
+
 ## Harness logging
 
 Choose plain text (the default) or marker-tagged Markdown narration:
@@ -305,6 +327,16 @@ set, the test session also writes a step-by-step evaluation report there (HTML b
 default, grouped by suite and scenario; markdown and json renderers are
 selectable). The module is fully optional and removable without touching the
 core.
+
+The judge sees every call the actor made: the built-in tools, your own `ToolCallback`
+beans, and the tools of `ToolCallbackProvider` beans, MCP's included. A call that fails
+is recorded too, with its error. Provider beans are not replaced, so code that injects
+one by its concrete type, such as `SyncMcpToolCallbackProvider`, keeps working. The
+judge is told that the actor may retry: a failed or rejected call that the actor then
+repeated correctly doesn't count against its verdict, but a claim built on the failed
+result does. It is also told that `httpRequest` takes raw paths and encodes them
+itself, so it doesn't mistake a correct `?owner=Jackie C` for a deviation from a
+percent-encoded `Jackie%20C`.
 
 By default the judge only scores: a verdict it disproves still passes the test. To let
 it fail such a step, set `fail-on`:

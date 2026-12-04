@@ -25,12 +25,14 @@ import static org.mockito.Mockito.verify;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import io.inquisitor.harness.autoconfigure.InquisitorHarnessAutoConfiguration;
 import io.inquisitor.harness.evaluation.EvaluationFailOn;
 import io.inquisitor.harness.evaluation.EvaluationProperties;
 import io.inquisitor.harness.evaluation.EvaluationStepRunner;
 import io.inquisitor.harness.evaluation.EvaluationStepRunnerCallback;
+import io.inquisitor.harness.evaluation.RecordingToolCallback;
 import io.inquisitor.harness.evaluation.StepEvaluationRecorder;
 import io.inquisitor.harness.evaluation.logging.EvaluationLoggerCallback;
 import io.inquisitor.harness.evaluation.logging.MarkdownEvaluationLogger;
@@ -46,11 +48,15 @@ import io.inquisitor.harness.model.Outcome;
 import io.inquisitor.harness.model.Scenario;
 import io.inquisitor.harness.model.Step;
 import io.inquisitor.harness.model.StepVerdict;
+import io.inquisitor.harness.tool.ToolCallbackDecorator;
 import lombok.val;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.evaluation.EvaluationResponse;
 import org.springframework.ai.evaluation.Evaluator;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -205,5 +211,28 @@ class InquisitorEvaluationAutoConfigurationTest {
         enabled.run(context -> assertThat(context.getBean(StepRunner.class)
                 .run(StepRequest.of("conv", scenario, scenario.steps().getFirst())).verdict().outcome())
                 .isEqualTo(Outcome.PASS));
+    }
+
+    @Test
+    void recordsTheToolsOfProvidersWithoutReplacingTheProviderBean() {
+        ToolCallback lookup = FunctionToolCallback
+                .builder("lookup", (Function<String, String>) ignored -> "found")
+                .inputType(String.class).build();
+        runner.withBean(ToolCallbackProvider.class, () -> ToolCallbackProvider.from(lookup))
+                .withPropertyValues(
+                        "inquisitor.harness.evaluation.enabled=true",
+                        "inquisitor.harness.evaluation.model=judge-model",
+                        "inquisitor.harness.evaluation.base-url=http://localhost:9999",
+                        "inquisitor.harness.evaluation.api-key=test-key")
+                .run(context -> {
+                    // The provider bean is left as it is; its tools are decorated instead.
+                    assertThat(context.getBean(ToolCallbackProvider.class).getToolCallbacks())
+                            .singleElement().isSameAs(lookup);
+                    val decorator = context.getBean(ToolCallbackDecorator.class);
+                    val recording = decorator.decorate(lookup);
+                    assertThat(recording).isInstanceOf(RecordingToolCallback.class);
+                    // Never wrapped twice.
+                    assertThat(decorator.decorate(recording)).isSameAs(recording);
+                });
     }
 }

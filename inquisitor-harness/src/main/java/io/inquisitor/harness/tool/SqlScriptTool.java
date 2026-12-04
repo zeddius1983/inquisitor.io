@@ -24,6 +24,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.TreeSet;
 
+import javax.sql.DataSource;
+
 import io.inquisitor.harness.logging.SqlLogger;
 import io.inquisitor.harness.logging.plain.PlainSqlLogger;
 import lombok.val;
@@ -52,7 +54,8 @@ import org.springframework.util.StringUtils;
  * <p>The script runs with Spring's {@link ResourceDatabasePopulator} — statements split
  * on {@code ;}, comments skipped — each statement committed as it runs; on an error the
  * statements before it stay applied. Errors are returned as a readable string rather
- * than thrown.
+ * than thrown. A missing, invalid, unknown or ambiguous script name, and an unknown
+ * datasource, are returned as a {@linkplain ToolErrors tool error} before anything runs.
  */
 public class SqlScriptTool {
 
@@ -61,6 +64,7 @@ public class SqlScriptTool {
 
     private static final String DEFAULT_DATASOURCE = "default";
     private static final int MAX_LISTED = 50;
+    private static final String NOT_RUN = "The script was not run.";
 
     private final DataSourceRegistry registry;
     private final List<String> locations;
@@ -105,18 +109,46 @@ public class SqlScriptTool {
             @Nullable String datasource,
             @ToolParam(description = "the script's file name or relative path, e.g. accounts.sql") String script) {
 
-        val name = script.strip();
+        // Spring AI binds an argument the model left out as null, whatever the schema says.
+        if (ToolErrors.isMissing(script)) {
+            return rejected(datasource, ToolErrors.rejected("the script argument is missing", NOT_RUN,
+                    "Call sqlScript again with script set to the file name, e.g. accounts.sql."));
+        }
+        try {
+            return run(datasource, script.strip());
+        } catch (RuntimeException e) {
+            return rejected(datasource, ToolErrors.unexpected("sqlScript", e));
+        }
+    }
+
+    /** Logs a rejected call and returns its tool error. */
+    private String rejected(@Nullable String datasource, String error) {
+        logger.statementFailed(new SqlLogger.Request(displayDatasourceName(datasource), "?"), error);
+        return error;
+    }
+
+    private String run(@Nullable String datasource, String name) {
         val invalid = validate(name);
         if (invalid != null) {
-            return invalid;
+            return rejected(datasource, ToolErrors.PREFIX + invalid);
+        }
+        final DataSource dataSource;
+        try {
+            dataSource = registry.resolve(datasource);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return rejected(datasource, ToolErrors.rejected(
+                    ToolErrors.withoutPeriod(e.getMessage(), "the datasource could not be resolved"), NOT_RUN,
+                    "Call sqlScript again with datasource set to one of " + registry.names()
+                            + ", or omit it when there is only one."));
         }
         val matches = find(name);
         if (matches.isEmpty()) {
-            return "SQL script not found: '" + name + "' under " + locations + ". Available scripts: " + available();
+            return rejected(datasource, ToolErrors.PREFIX + "SQL script not found: '" + name + "' under "
+                    + locations + ". Available scripts: " + available());
         }
         if (matches.size() > 1) {
-            return "Ambiguous SQL script name '" + name + "': it matches " + describe(matches)
-                    + ". Give a more specific relative path.";
+            return rejected(datasource, ToolErrors.PREFIX + "Ambiguous SQL script name '" + name
+                    + "': it matches " + describe(matches) + ". Give a more specific relative path.");
         }
         val location = matches.getFirst().location();
         val resource = matches.getFirst().resource();
@@ -126,7 +158,7 @@ public class SqlScriptTool {
         try {
             val populator = new ResourceDatabasePopulator(resource);
             populator.setSqlScriptEncoding(StandardCharsets.UTF_8.name());
-            populator.execute(registry.resolve(datasource));
+            populator.execute(dataSource);
             val result = "Executed SQL script " + location + ".";
             logger.statementCompleted(request, new SqlLogger.Response(result));
             return result;

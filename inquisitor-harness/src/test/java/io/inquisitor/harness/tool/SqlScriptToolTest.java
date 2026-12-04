@@ -19,7 +19,9 @@ package io.inquisitor.harness.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.io.IOException;
@@ -106,7 +108,7 @@ class SqlScriptToolTest {
         // "gadgets.sql" is a suffix of both seed scripts' names, but neither's file name.
         val result = tool.sqlScript(null, "gadgets.sql");
 
-        assertThat(result).startsWith("SQL script not found: 'gadgets.sql'");
+        assertThat(result).startsWith("Tool error: SQL script not found: 'gadgets.sql'");
         assertThat(names()).isEmpty();
     }
 
@@ -115,7 +117,7 @@ class SqlScriptToolTest {
         val result = tool.sqlScript(null, "dup.sql");
 
         assertThat(result)
-                .startsWith("Ambiguous SQL script name 'dup.sql'")
+                .startsWith("Tool error: Ambiguous SQL script name 'dup.sql'")
                 .contains("classpath:fixtures/a/dup.sql", "classpath:fixtures/b/dup.sql");
         assertThat(names()).isEmpty();
         assertThat(tool.sqlScript(null, "b/dup.sql")).startsWith("Executed");
@@ -140,7 +142,7 @@ class SqlScriptToolTest {
         val result = twins.sqlScript(null, "twin.sql");
 
         assertThat(result)
-                .startsWith("Ambiguous SQL script name 'twin.sql'")
+                .startsWith("Tool error: Ambiguous SQL script name 'twin.sql'")
                 .contains("classpath:fixtures/twin.sql (from " + testResources.toUri().toURL())
                 .contains("classpath:fixtures/twin.sql (from " + supportJar.toUri().toURL());
         assertThat(names()).isEmpty();
@@ -160,19 +162,19 @@ class SqlScriptToolTest {
         val result = tool.sqlScript(null, "missing.sql");
 
         assertThat(result)
-                .startsWith("SQL script not found: 'missing.sql' under [classpath:fixtures/]")
+                .startsWith("Tool error: SQL script not found: 'missing.sql' under [classpath:fixtures/]")
                 .contains("seed-gadgets.sql", "nested/seed-more-gadgets.sql", "a/dup.sql");
     }
 
     @Test
     void scriptsOutsideTheLocationsAreUnreachable() {
-        assertThat(tool.sqlScript(null, "drop-gadgets.sql")).startsWith("SQL script not found");
-        assertThat(tool.sqlScript(null, "../outside/drop-gadgets.sql")).startsWith("Invalid SQL script name");
-        assertThat(tool.sqlScript(null, "classpath:outside/drop-gadgets.sql")).startsWith("Invalid SQL script name");
-        assertThat(tool.sqlScript(null, "/outside/drop-gadgets.sql")).startsWith("Invalid SQL script name");
-        assertThat(tool.sqlScript(null, "*.sql")).startsWith("Invalid SQL script name");
+        assertThat(tool.sqlScript(null, "drop-gadgets.sql")).startsWith("Tool error: SQL script not found");
+        assertThat(tool.sqlScript(null, "../outside/drop-gadgets.sql")).startsWith("Tool error: Invalid SQL script name");
+        assertThat(tool.sqlScript(null, "classpath:outside/drop-gadgets.sql")).startsWith("Tool error: Invalid SQL script name");
+        assertThat(tool.sqlScript(null, "/outside/drop-gadgets.sql")).startsWith("Tool error: Invalid SQL script name");
+        assertThat(tool.sqlScript(null, "*.sql")).startsWith("Tool error: Invalid SQL script name");
         assertThat(tool.sqlScript(null, "seed-gadgets")).isEqualTo(
-                "Invalid SQL script name 'seed-gadgets': it must be a .sql file.");
+                "Tool error: Invalid SQL script name 'seed-gadgets': it must be a .sql file.");
 
         assertThat(jdbc.queryForObject("SELECT to_regclass('gadget') IS NOT NULL", Boolean.class)).isTrue();
     }
@@ -181,7 +183,29 @@ class SqlScriptToolTest {
     void configuredLocationsReplaceTheDefault() {
         val outside = new SqlScriptTool(registry, List.of("classpath:outside"), new PlainSqlLogger());
 
-        assertThat(outside.sqlScript(null, "seed-gadgets.sql")).startsWith("SQL script not found");
+        assertThat(outside.sqlScript(null, "seed-gadgets.sql")).startsWith("Tool error: SQL script not found");
+    }
+
+    @Test
+    void rejectsAMissingScriptName() {
+        val logger = mock(SqlLogger.class);
+        val loggingTool = new SqlScriptTool(registry, List.of(SqlScriptTool.DEFAULT_LOCATION), logger);
+
+        // Spring AI passes null for an argument the model left out.
+        val result = loggingTool.sqlScript(null, null);
+
+        assertThat(result).isEqualTo("Tool error: the script argument is missing. The script was not run. "
+                + "Call sqlScript again with script set to the file name, e.g. accounts.sql.");
+        verify(logger, never()).statementStarted(any());
+        verify(logger).statementFailed(any(), eq(result));
+    }
+
+    @Test
+    void rejectsAnUnknownDatasourceBeforeRunningAnything() {
+        assertThat(tool.sqlScript("other", "seed-gadgets.sql"))
+                .startsWith("Tool error: Unknown datasource 'other'")
+                .contains("The script was not run.");
+        assertThat(names()).isEmpty();
     }
 
     @Test
