@@ -95,7 +95,7 @@ the markdown files under `src/test/resources/scenarios/` are the test cases.
 ## Conventions
 
 Code style and framework usage are governed by the **`java-developer` skill**
-(`.claude/skills/java-developer/SKILL.md`) — treat it as authoritative. Highlights:
+(`.agents/skills/java-developer/SKILL.md`) — treat it as authoritative. Highlights:
 
 - Java 26: records, sealed interfaces + records for domain ADTs, pattern-matching
   `switch`, `_` unnamed variables, virtual threads. Prefer blocking + virtual
@@ -114,11 +114,12 @@ Code style and framework usage are governed by the **`java-developer` skill**
   via the `version` attribute (no `/v1/` paths).
 - Prefer autoconfiguration over manual `@Bean` declarations.
 
-## Agents
+## Skills
 
-Three project agents escalate by scope: `junior-developer` (well-scoped tasks),
-`senior-developer` (cross-cutting / architecture-level), `principal-developer`
-(highest-impact, long-term decisions). All follow the `java-developer` skill.
+Project skills live under `.agents/skills/` (auto-discovered by Antigravity, Codex,
+and other Agent Skills-compatible tools). The authoritative coding and framework
+reference is `.agents/skills/java-developer/SKILL.md` (with detailed topic guides in
+its `references/` directory).
 
 ## Source layout note
 
