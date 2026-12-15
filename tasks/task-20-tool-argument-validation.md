@@ -1,6 +1,6 @@
 # Task 20 — Validate tool arguments, and let the actor retry a bad call
 
-> Status: **✅ implemented (2026-12-04), measurement pending.** Ships in 0.8.1 together with
+> Status: **✅ implemented and measured (2026-12-04).** Ships in 0.8.1 together with
 > gap 2 of [task 19](task-19-custom-tool-demo.md).
 
 ## Why

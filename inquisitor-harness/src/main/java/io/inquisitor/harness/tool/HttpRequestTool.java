@@ -208,6 +208,10 @@ public class HttpRequestTool {
             val error = "HTTP request failed: " + e.getMessage();
             logger.requestFailed(request, error);
             return error;
+        } catch (RuntimeException e) {
+            val error = ToolErrors.unexpected("httpRequest", e);
+            logger.requestFailed(request, error);
+            return error;
         }
     }
 

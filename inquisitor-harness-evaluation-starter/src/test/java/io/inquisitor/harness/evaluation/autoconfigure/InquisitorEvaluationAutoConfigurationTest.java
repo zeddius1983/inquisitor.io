@@ -23,8 +23,10 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import io.inquisitor.harness.autoconfigure.InquisitorHarnessAutoConfiguration;
@@ -48,12 +50,21 @@ import io.inquisitor.harness.model.Outcome;
 import io.inquisitor.harness.model.Scenario;
 import io.inquisitor.harness.model.Step;
 import io.inquisitor.harness.model.StepVerdict;
+import io.inquisitor.harness.tool.SubmitVerdictTool;
 import io.inquisitor.harness.tool.ToolCallbackDecorator;
 import lombok.val;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.evaluation.EvaluationRequest;
 import org.springframework.ai.evaluation.EvaluationResponse;
 import org.springframework.ai.evaluation.Evaluator;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.function.FunctionToolCallback;
@@ -234,5 +245,64 @@ class InquisitorEvaluationAutoConfigurationTest {
                     // Never wrapped twice.
                     assertThat(decorator.decorate(recording)).isSameAs(recording);
                 });
+    }
+
+    @Test
+    void providerToolCallsReachTheJudgeTrace() {
+        ToolCallback lookup = FunctionToolCallback
+                .builder("lookup", (Function<Lookup, String>) input -> "found:" + input.query())
+                .inputType(Lookup.class).build();
+        val replies = new ArrayDeque<>(List.of(
+                AssistantMessage.builder().content("").toolCalls(List.of(
+                        new AssistantMessage.ToolCall("c1", "function", "lookup", "{\"query\":\"x\"}"))).build(),
+                AssistantMessage.builder().content("").toolCalls(List.of(
+                        new AssistantMessage.ToolCall("c2", "function", SubmitVerdictTool.NAME,
+                                "{\"outcome\":\"PASS\",\"reasoning\":\"found x\"}"))).build()));
+        ChatModel actorModel = new ChatModel() {
+            @Override
+            public ChatResponse call(Prompt prompt) {
+                return new ChatResponse(List.of(new Generation(replies.removeFirst())));
+            }
+
+            @Override
+            public ChatOptions getOptions() {
+                return OpenAiChatOptions.builder().build();
+            }
+        };
+        val judgeRequest = new AtomicReference<EvaluationRequest>();
+        Evaluator judge = request -> {
+            judgeRequest.set(request);
+            return new EvaluationResponse(true, 1.0f, "grounded", Map.of("category", "GROUNDED"));
+        };
+        val scenario = new Scenario("Custom", "", List.of(new Step(1, "Lookup", "look up x")), null);
+
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        InquisitorHarnessAutoConfiguration.class, InquisitorEvaluationAutoConfiguration.class))
+                .withBean(ChatModel.class, () -> actorModel)
+                .withBean(ToolCallbackProvider.class, () -> ToolCallbackProvider.from(lookup))
+                .withBean(Evaluator.class, () -> judge)
+                .withPropertyValues(
+                        "inquisitor.harness.evaluation.enabled=true",
+                        "inquisitor.harness.evaluation.model=judge-model")
+                .run(context -> {
+                    val run = context.getBean(StepRunner.class)
+                            .run(StepRequest.of("conv", scenario, scenario.steps().getFirst()));
+
+                    assertThat(run.verdict().outcome()).isEqualTo(Outcome.PASS);
+                    assertThat(run.toolCalls()).singleElement().satisfies(record -> {
+                        assertThat(record.toolName()).isEqualTo("lookup");
+                        assertThat(record.result()).contains("found:x");
+                    });
+                    assertThat(judgeRequest.get()).isNotNull();
+                    assertThat(judgeRequest.get().getDataList()).extracting(Document::getText)
+                            .singleElement()
+                            .asString()
+                            .contains("#0 lookup(")
+                            .contains("found:x");
+                });
+    }
+
+    record Lookup(String query) {
     }
 }

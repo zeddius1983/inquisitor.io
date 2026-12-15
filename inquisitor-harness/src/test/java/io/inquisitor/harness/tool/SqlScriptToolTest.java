@@ -202,9 +202,19 @@ class SqlScriptToolTest {
 
     @Test
     void rejectsAnUnknownDatasourceBeforeRunningAnything() {
-        assertThat(tool.sqlScript("other", "seed-gadgets.sql"))
+        val logger = mock(SqlLogger.class);
+        val loggingTool = new SqlScriptTool(registry, List.of(SqlScriptTool.DEFAULT_LOCATION), logger);
+
+        val result = loggingTool.sqlScript("other", "seed-gadgets.sql");
+
+        assertThat(result)
                 .startsWith("Tool error: Unknown datasource 'other'")
                 .contains("The script was not run.");
+        verify(logger, never()).statementStarted(any());
+        val failed = ArgumentCaptor.forClass(SqlLogger.Request.class);
+        verify(logger).statementFailed(failed.capture(), eq(result));
+        assertThat(failed.getValue().datasource()).isEqualTo("other");
+        assertThat(failed.getValue().statement()).isEqualTo("seed-gadgets.sql");
         assertThat(names()).isEmpty();
     }
 

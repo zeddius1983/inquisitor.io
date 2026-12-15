@@ -217,7 +217,12 @@ class HttpRequestToolTest {
 
         assertThat(response).startsWith("Tool error: httpRequest failed unexpectedly: InvalidMediaTypeException")
                 .endsWith("Check the arguments and call it again.");
-        verify(logger).requestFailed(any(), eq(response));
+        val started = ArgumentCaptor.forClass(HttpRequestLogger.Request.class);
+        val failed = ArgumentCaptor.forClass(HttpRequestLogger.Request.class);
+        verify(logger).requestStarted(started.capture());
+        verify(logger).requestFailed(failed.capture(), eq(response));
+        assertThat(failed.getValue()).isEqualTo(started.getValue());
+        assertThat(failed.getValue().target()).isEqualTo("127.0.0.1");
     }
 
     private static HttpTargetRegistry registry() {

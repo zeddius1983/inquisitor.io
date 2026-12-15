@@ -111,43 +111,44 @@ public class SqlScriptTool {
 
         // Spring AI binds an argument the model left out as null, whatever the schema says.
         if (ToolErrors.isMissing(script)) {
-            return rejected(datasource, ToolErrors.rejected("the script argument is missing", NOT_RUN,
+            return rejected(datasource, script, ToolErrors.rejected("the script argument is missing", NOT_RUN,
                     "Call sqlScript again with script set to the file name, e.g. accounts.sql."));
         }
         try {
             return run(datasource, script.strip());
         } catch (RuntimeException e) {
-            return rejected(datasource, ToolErrors.unexpected("sqlScript", e));
+            return rejected(datasource, script, ToolErrors.unexpected("sqlScript", e));
         }
     }
 
     /** Logs a rejected call and returns its tool error. */
-    private String rejected(@Nullable String datasource, String error) {
-        logger.statementFailed(new SqlLogger.Request(displayDatasourceName(datasource), "?"), error);
+    private String rejected(@Nullable String datasource, @Nullable String script, String error) {
+        val label = ToolErrors.isMissing(script) ? "?" : script.strip();
+        logger.statementFailed(new SqlLogger.Request(displayDatasourceName(datasource), label), error);
         return error;
     }
 
     private String run(@Nullable String datasource, String name) {
         val invalid = validate(name);
         if (invalid != null) {
-            return rejected(datasource, ToolErrors.PREFIX + invalid);
+            return rejected(datasource, name, ToolErrors.PREFIX + invalid);
         }
         final DataSource dataSource;
         try {
             dataSource = registry.resolve(datasource);
         } catch (IllegalArgumentException | IllegalStateException e) {
-            return rejected(datasource, ToolErrors.rejected(
+            return rejected(datasource, name, ToolErrors.rejected(
                     ToolErrors.withoutPeriod(e.getMessage(), "the datasource could not be resolved"), NOT_RUN,
                     "Call sqlScript again with datasource set to one of " + registry.names()
                             + ", or omit it when there is only one."));
         }
         val matches = find(name);
         if (matches.isEmpty()) {
-            return rejected(datasource, ToolErrors.PREFIX + "SQL script not found: '" + name + "' under "
+            return rejected(datasource, name, ToolErrors.PREFIX + "SQL script not found: '" + name + "' under "
                     + locations + ". Available scripts: " + available());
         }
         if (matches.size() > 1) {
-            return rejected(datasource, ToolErrors.PREFIX + "Ambiguous SQL script name '" + name
+            return rejected(datasource, name, ToolErrors.PREFIX + "Ambiguous SQL script name '" + name
                     + "': it matches " + describe(matches) + ". Give a more specific relative path.");
         }
         val location = matches.getFirst().location();
