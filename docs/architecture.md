@@ -1,7 +1,7 @@
 # Architecture
 
 Project design and structure. For stable working context see
-[../CLAUDE.md](../CLAUDE.md); for the rationale behind individual choices see
+[../AGENTS.md](../AGENTS.md); for the rationale behind individual choices see
 [decisions.md](decisions.md); for status see [roadmap.md](roadmap.md).
 
 ## Overview

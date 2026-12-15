@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 Stable, slow-changing context for working in this repo. For volatile details
 (what's done, what's next) see [docs/roadmap.md](docs/roadmap.md). For the "why"
@@ -123,8 +123,8 @@ Three project agents escalate by scope: `junior-developer` (well-scoped tasks),
 ## Source layout note
 
 `inquisitor-harness` is implemented: `model/` (Scenario, Step, verdict records),
-`parser/` (flexmark markdown → `Scenario`), `tool/` (`HttpRequestTool`, `SqlTool`
-+ named registries), `executor/` (`ScenarioExecutor`, the `StepRunner` seam +
+`parser/` (flexmark markdown → `Scenario`), `tool/` (`HttpRequestTool`, `SqlTool`,
+`SqlScriptTool`, `@InquisitorTool` + named registries), `executor/` (`ScenarioExecutor`, the `StepRunner` seam +
 `LlmStepRunner`, system prompts; `VerdictStrategy` selects the `submitVerdict`
 verdict tool (the starter's default) or structured output, `inquisitor.harness.verdict.mode`;
 `StepLoopLimitAdvisor` stops a step after `inquisitor.harness.step.max-model-calls`; the tools return bad arguments as a `ToolErrors` "Tool error: …" result the model retries from, never an exception). `inquisitor-harness-starter` autoconfigures it. The ergonomic
@@ -135,7 +135,8 @@ reports one sub-test per step) and re-exported by
 `ScenarioTests` (standalone, JUnit-free contract) and the `@Harness`/`@Scenario`
 suite (`ScenarioSuite`, bound to a style bucket by each subclass —
 `ExplicitScenarioSuiteTest`, `CucumberScenarioSuiteTest`; `IntentScenarioSuiteTest`
-for the natural-language bucket). Oracle calibration runs through `FaultDetectionTests`
+for the natural-language bucket; includes the custom `@InquisitorTool`
+`NotificationOutboxTool` exercising `transfer-notifies-both-owners.md`). Oracle calibration runs through `FaultDetectionTests`
 (see below).
 
 Harness run narration uses `inquisitor.harness.logging.format=plain|markdown`

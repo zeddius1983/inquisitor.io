@@ -52,6 +52,7 @@ import io.inquisitor.harness.tool.DataSourceRegistry;
 import io.inquisitor.harness.tool.HttpRequestTool;
 import io.inquisitor.harness.tool.HttpTarget;
 import io.inquisitor.harness.tool.HttpTargetRegistry;
+import io.inquisitor.harness.tool.InquisitorTool;
 import io.inquisitor.harness.tool.SqlScriptTool;
 import io.inquisitor.harness.tool.SqlTool;
 import io.inquisitor.harness.tool.ToolCallbackDecorator;
@@ -70,6 +71,7 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -242,6 +244,7 @@ public class InquisitorHarnessAutoConfiguration {
             ChatModel chatModel,
             ChatMemory chatMemory,
             InquisitorHarnessProperties properties,
+            ListableBeanFactory beanFactory,
             ObjectProvider<ToolCallback> toolCallbacks,
             ObjectProvider<ToolCallbackProvider> toolCallbackProviders,
             ObjectProvider<ToolCallbackDecorator> toolCallbackDecorators,
@@ -249,14 +252,16 @@ public class InquisitorHarnessAutoConfiguration {
             ModelRegistry models) {
 
         // Every tool the model may call, as ToolCallbacks: the built-in HTTP/SQL adapters,
-        // any user-supplied ToolCallback beans, and any ToolCallbackProvider beans (e.g.
-        // MCP). Spring AI's unified defaultTools(Object...) takes callbacks and providers
-        // alike. When the evaluation starter is active it has already decorated each
-        // ToolCallback bean to record calls; the core is unaware of that here.
+        // any user-supplied ToolCallback beans, any ToolCallbackProvider beans (e.g. MCP),
+        // and any beans opted in with @InquisitorTool. Spring AI's unified
+        // defaultTools(Object...) takes callbacks and providers alike. When the evaluation
+        // starter is active it has already decorated each ToolCallback bean to record calls;
+        // the core is unaware of that here.
         //
         // Provider beans can't be replaced the same way: code injects them by concrete
-        // type (SyncMcpToolCallbackProvider), so their tools are decorated here instead,
-        // by any ToolCallbackDecorator beans (the evaluation starter contributes one).
+        // type (SyncMcpToolCallbackProvider), so their tools — and @InquisitorTool beans —
+        // are decorated here instead, by any ToolCallbackDecorator beans (the evaluation
+        // starter contributes one).
         val decorator = toolCallbackDecorators.orderedStream()
                 .reduce((first, second) -> callback -> second.decorate(first.decorate(callback)))
                 .orElse(null);
@@ -265,6 +270,13 @@ public class InquisitorHarnessAutoConfiguration {
         toolCallbackProviders.orderedStream()
                 .map(provider -> decorator == null ? provider : ToolCallbackDecorator.decorating(provider, decorator))
                 .forEach(tools::add);
+        val annotatedTools = beanFactory.getBeansWithAnnotation(InquisitorTool.class).values().stream()
+                .filter(bean -> !(bean instanceof ToolCallback) && !(bean instanceof ToolCallbackProvider))
+                .toArray();
+        if (annotatedTools.length > 0) {
+            val provider = ToolCallbackProvider.from(ToolCallbacks.from(annotatedTools));
+            tools.add(decorator == null ? provider : ToolCallbackDecorator.decorating(provider, decorator));
+        }
 
         // Built-in advisors first, then any contributed by the context (e.g. the optional
         // OpenAPI-discovery plugin's OpenApiAdvisor), in Advisor#getOrder() order. With no

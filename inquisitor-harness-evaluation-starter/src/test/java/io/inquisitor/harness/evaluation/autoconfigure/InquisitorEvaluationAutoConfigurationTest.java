@@ -50,6 +50,7 @@ import io.inquisitor.harness.model.Outcome;
 import io.inquisitor.harness.model.Scenario;
 import io.inquisitor.harness.model.Step;
 import io.inquisitor.harness.model.StepVerdict;
+import io.inquisitor.harness.tool.InquisitorTool;
 import io.inquisitor.harness.tool.SubmitVerdictTool;
 import io.inquisitor.harness.tool.ToolCallbackDecorator;
 import lombok.val;
@@ -67,6 +68,7 @@ import org.springframework.ai.evaluation.Evaluator;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -304,5 +306,67 @@ class InquisitorEvaluationAutoConfigurationTest {
     }
 
     record Lookup(String query) {
+    }
+
+    @Test
+    void annotatedInquisitorToolCallsReachTheJudgeTrace() {
+        val replies = new ArrayDeque<>(List.of(
+                AssistantMessage.builder().content("").toolCalls(List.of(
+                        new AssistantMessage.ToolCall("c1", "function", "outboxCheck", "{\"recipient\":\"Nadia\"}"))).build(),
+                AssistantMessage.builder().content("").toolCalls(List.of(
+                        new AssistantMessage.ToolCall("c2", "function", SubmitVerdictTool.NAME,
+                                "{\"outcome\":\"PASS\",\"reasoning\":\"notified Nadia\"}"))).build()));
+        ChatModel actorModel = new ChatModel() {
+            @Override
+            public ChatResponse call(Prompt prompt) {
+                return new ChatResponse(List.of(new Generation(replies.removeFirst())));
+            }
+
+            @Override
+            public ChatOptions getOptions() {
+                return OpenAiChatOptions.builder().build();
+            }
+        };
+        val judgeRequest = new AtomicReference<EvaluationRequest>();
+        Evaluator judge = request -> {
+            judgeRequest.set(request);
+            return new EvaluationResponse(true, 1.0f, "grounded", Map.of("category", "GROUNDED"));
+        };
+        val scenario = new Scenario("Custom", "", List.of(new Step(1, "Notify", "check Nadia")), null);
+
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(
+                        InquisitorHarnessAutoConfiguration.class, InquisitorEvaluationAutoConfiguration.class))
+                .withBean(ChatModel.class, () -> actorModel)
+                .withBean(AnnotatedOutboxTool.class)
+                .withBean(Evaluator.class, () -> judge)
+                .withPropertyValues(
+                        "inquisitor.harness.evaluation.enabled=true",
+                        "inquisitor.harness.evaluation.model=judge-model")
+                .run(context -> {
+                    val run = context.getBean(StepRunner.class)
+                            .run(StepRequest.of("conv", scenario, scenario.steps().getFirst()));
+
+                    assertThat(run.verdict().outcome()).isEqualTo(Outcome.PASS);
+                    assertThat(run.toolCalls()).singleElement().satisfies(record -> {
+                        assertThat(record.toolName()).isEqualTo("outboxCheck");
+                        assertThat(record.result()).contains("sent:Nadia");
+                    });
+                    assertThat(judgeRequest.get()).isNotNull();
+                    assertThat(judgeRequest.get().getDataList()).extracting(Document::getText)
+                            .singleElement()
+                            .asString()
+                            .contains("#0 outboxCheck(")
+                            .contains("sent:Nadia");
+                });
+    }
+
+    @InquisitorTool
+    static class AnnotatedOutboxTool {
+
+        @Tool(description = "Check outbox")
+        public String outboxCheck(String recipient) {
+            return "sent:" + recipient;
+        }
     }
 }

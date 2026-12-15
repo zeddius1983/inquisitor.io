@@ -18,8 +18,10 @@ package io.inquisitor.demo;
 
 import java.math.BigDecimal;
 
+import io.inquisitor.demo.junit.ClearOutboxExtension;
 import io.inquisitor.harness.junit.RequiresLlm;
 import io.inquisitor.harness.junit.Scenario;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.jdbc.Sql;
@@ -43,6 +45,7 @@ import org.springframework.test.context.jdbc.Sql;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @RequiresLlm
+@ExtendWith(ClearOutboxExtension.class)
 abstract class ScenarioSuite {
 
     @Scenario
@@ -56,6 +59,13 @@ abstract class ScenarioSuite {
 
     @Scenario
     void transferBetweenAccounts() {}
+
+    /**
+     * Verifies an out-of-band side effect (transfer notifications) that neither HTTP nor
+     * SQL can see, using the demo's custom {@code outboundNotifications} tool.
+     */
+    @Scenario
+    void transferNotifiesBothOwners() {}
 
     @Scenario
     void overdraftRejected() {}

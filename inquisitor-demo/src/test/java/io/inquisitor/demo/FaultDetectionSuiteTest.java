@@ -18,11 +18,13 @@ package io.inquisitor.demo;
 
 import static io.inquisitor.harness.junit.Expect.FAIL;
 
+import io.inquisitor.demo.junit.ClearOutboxExtension;
 import io.inquisitor.demo.junit.EnableBug;
 import io.inquisitor.demo.service.Bug;
 import io.inquisitor.harness.junit.Harness;
 import io.inquisitor.harness.junit.RequiresLlm;
 import io.inquisitor.harness.junit.Scenario;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.SpringBootTest;
 
 /**
@@ -44,6 +46,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 @Harness(scenarioDir = "classpath:scenarios/explicit/")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @RequiresLlm
+@ExtendWith(ClearOutboxExtension.class)
 class FaultDetectionSuiteTest {
 
     @EnableBug(Bug.DEPOSIT_NOT_PERSISTED)
@@ -57,4 +60,8 @@ class FaultDetectionSuiteTest {
     @EnableBug(Bug.WRONG_CURRENCY)
     @Scenario(value = "classpath:scenarios/explicit/open-account-and-deposit.md", expect = FAIL)
     void accountOpenedInWrongCurrency() {}
+
+    @EnableBug(Bug.TRANSFER_NOTIFICATION_SKIPPED)
+    @Scenario(expect = FAIL)
+    void transferNotifiesBothOwners() {}
 }

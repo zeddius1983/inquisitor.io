@@ -1,6 +1,6 @@
 # Task 19 — Demo a custom tool, and make custom tools first-class
 
-> Status: **📝 proposed — for review before implementation.**
+> Status: **✅ implemented (2026-12-15).** Gap 2 shipped in PR #37; Gap 1 (`@InquisitorTool`), demo notifications, custom tool, scenarios, and `TRANSFER_NOTIFICATION_SKIPPED` fault case implemented here.
 
 ## Why
 
@@ -44,7 +44,7 @@ Reviewing the code for this task turned up two gaps:
 
 ### The custom tool (demo test sources)
 - `NotificationOutboxTool` in `inquisitor-demo/src/test`, with one `@Tool` method:
-  `sentNotifications(recipient)`. Its parameter is a flat string, following the harness
+  `outboundNotifications(recipient)`. Its parameter is a flat string, following the harness
   convention, and it returns the matching notifications as JSON.
 - It is registered as a **`ToolCallback` bean**
   (`ToolCallbacks.from(new NotificationOutboxTool(outbox))[0]`), the same way the
@@ -59,7 +59,7 @@ Reviewing the code for this task turned up two gaps:
   `cucumber`, `intent`). It opens and funds two accounts, transfers money, then checks
   that each owner received exactly one notification naming the amount and the transfer
   reference returned by `POST /transfers`.
-- The check only passes by calling `sentNotifications`. The evaluation report then shows
+- The check only passes by calling `outboundNotifications`. The evaluation report then shows
   a custom tool in the trace next to `httpRequest`.
 
 ### Fault detection (optional, see open questions)
@@ -122,7 +122,7 @@ records their calls like any other tool's.
 ## Measurement
 
 Nemotron actor, Qwen3.8-27B judge, `tool` verdict mode, with `fail-on: contradicted`:
-- the new scenario, a few runs per bucket: the actor calls `sentNotifications`, the
+- the new scenario, a few runs per bucket: the actor calls `outboundNotifications`, the
   report shows the call in the trace, and the judge rates the check GROUNDED;
 - before the gap-2 fix, the same scenario with the tool registered through a
   `ToolCallbackProvider`: expect CONTRADICTED and a failed step, which documents the bug;
@@ -141,12 +141,12 @@ Nemotron actor, Qwen3.8-27B judge, `tool` verdict mode, with `fail-on: contradic
 ## Open questions (for review)
 
 1. **Plain `@Tool` beans:** (a) document plus WARN, (b) pick up every `@Tool` bean, or
-   (c) an opt-in `@InquisitorTool` marker (recommended)?
+   (c) an opt-in `@InquisitorTool` marker (recommended)? **Decided (2026-12-15): (c) `@InquisitorTool` (meta-annotated `@Component`, also valid on `@Bean` factory methods).**
 2. **Fault-detection case:** add `TRANSFER_NOTIFICATION_SKIPPED` now (step 6), or keep
-   this task to the demo and the two gaps?
+   this task to the demo and the two gaps? **Decided (2026-12-15): yes, include `TRANSFER_NOTIFICATION_SKIPPED`.**
 3. **Demo channel:** transfer notifications (proposed), or another one, e.g. an FX-rate
    provider the app calls out to (which overlaps with the planned `inquisitor-mock`,
-   task 06)?
+   task 06)? **Decided (2026-12-15): transfer notifications (`NotificationService` + in-memory `NotificationOutbox` + `NotificationOutboxTool`).**
 4. **Release:** gap 2 is a fix and could ship on its own as a patch before the rest of
    the task. Split it out? **Decided (2026-12-04): yes, gap 2 ships in 0.8.1 with
    [task 20](task-20-tool-argument-validation.md).**

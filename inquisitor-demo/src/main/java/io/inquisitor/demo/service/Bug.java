@@ -31,5 +31,8 @@ public enum Bug {
     TRANSFER_CREDIT_DROPPED,
 
     /** {@code createAccount} persists and returns a currency other than the one requested. */
-    WRONG_CURRENCY
+    WRONG_CURRENCY,
+
+    /** {@code transfer} moves the money cleanly but never notifies the account owners. */
+    TRANSFER_NOTIFICATION_SKIPPED
 }
