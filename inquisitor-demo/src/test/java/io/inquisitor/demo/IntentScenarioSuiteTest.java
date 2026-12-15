@@ -18,10 +18,12 @@ package io.inquisitor.demo;
 
 import java.math.BigDecimal;
 
+import io.inquisitor.demo.junit.ClearOutboxExtension;
 import io.inquisitor.harness.junit.Harness;
 import io.inquisitor.harness.junit.RequiresLlm;
 import io.inquisitor.harness.junit.Scenario;
 import io.inquisitor.harness.openapi.EnableOpenApiDiscovery;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.jdbc.Sql;
@@ -42,6 +44,7 @@ import org.springframework.test.context.jdbc.Sql;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @EnableOpenApiDiscovery
 @RequiresLlm
+@ExtendWith(ClearOutboxExtension.class)
 class IntentScenarioSuiteTest {
 
     @Scenario
@@ -55,6 +58,9 @@ class IntentScenarioSuiteTest {
 
     @Scenario
     void transferBetweenAccounts() {}
+
+    @Scenario
+    void transferNotifiesBothOwners() {}
 
     @Scenario
     void overdraftRejected() {}
