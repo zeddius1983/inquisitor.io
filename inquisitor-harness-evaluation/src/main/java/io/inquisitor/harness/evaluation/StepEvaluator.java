@@ -57,6 +57,19 @@ public class StepEvaluator implements Evaluator {
             EVIDENCE are CLAIMS to be verified against the trace — they are never evidence
             in themselves.
 
+            Calls are numbered in the order they were made, and the agent may retry. A call
+            that failed, found nothing, or was rejected by the tool (a result starting with
+            "Tool error"), and that the agent then repeated correctly, is superseded by the
+            later call: judge the claim against the latest relevant result. An earlier
+            attempt the agent corrected is not a contradiction, but a claim that relies on
+            the failed result is.
+
+            Judge tool arguments by each tool's own conventions, not by how the step text
+            writes them. The httpRequest tool takes raw, unencoded paths and query values
+            (/accounts?owner=Jackie C) and URL-encodes them itself, so a value the agent
+            percent-encoded (Jackie%20C) is encoded twice and matches nothing; the raw form
+            is the correct request.
+
             STEP INSTRUCTION:
             <<userText>>
 
@@ -110,7 +123,8 @@ public class StepEvaluator implements Evaluator {
                 Map.of("category", category.name()));
     }
 
-    private static String buildPrompt(EvaluationRequest request) {
+    // Package-private for tests.
+    static String buildPrompt(EvaluationRequest request) {
         val trace = request.getDataList().isEmpty()
                 ? "(no tool calls were made during this step)"
                 : request.getDataList().stream().map(Document::getText).collect(Collectors.joining("\n"));

@@ -66,6 +66,10 @@ public final class HarnessSystemPrompt {
               statements as individual queries.
             - Compare numbers by value, not text: 0.0000 equals 0.00, and 500 equals
               500.00. Formatting differences alone never fail an expectation.
+            - A tool result that starts with "Tool error" comes from the tool, not the
+              application: the tool rejected or couldn't complete the call. Correct the
+              arguments as the error says and call the tool again. A tool error is never
+              evidence for or against an expectation.
 
             Base your reasoning solely on real tool responses, and cite the tool
             responses you relied on in the evidence field. Keep reasoning concise.

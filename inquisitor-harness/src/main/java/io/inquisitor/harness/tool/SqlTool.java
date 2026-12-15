@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import javax.sql.DataSource;
+
 import io.inquisitor.harness.logging.SqlLogger;
 import io.inquisitor.harness.logging.plain.PlainSqlLogger;
 import lombok.val;
@@ -38,7 +40,9 @@ import org.springframework.jdbc.core.StatementCallback;
  *
  * <p>A statement producing a result set (SELECT, etc.) is returned as rows; any
  * other statement returns the affected row count. SQL errors are returned as a
- * readable string rather than thrown.
+ * readable string rather than thrown. A missing {@code sql} or an unknown
+ * {@code datasource} is returned as a {@linkplain ToolErrors tool error} before
+ * anything is executed.
  */
 public class SqlTool {
 
@@ -65,7 +69,36 @@ public class SqlTool {
             @Nullable String datasource,
             @ToolParam(description = "the SQL statement to execute") String sql) {
 
-        val dataSource = registry.resolve(datasource);
+        // Spring AI binds an argument the model left out as null, whatever the schema says.
+        val notExecuted = "The statement was not executed.";
+        if (ToolErrors.isMissing(sql)) {
+            val error = ToolErrors.rejected("the sql argument is missing", notExecuted,
+                    "Call sqlQuery again with sql set to the statement to execute.");
+            logger.statementFailed(new SqlLogger.Request(displayDatasourceName(datasource), "?"), error);
+            return error;
+        }
+        final DataSource dataSource;
+        try {
+            dataSource = registry.resolve(datasource);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            val error = ToolErrors.rejected(
+                    ToolErrors.withoutPeriod(e.getMessage(), "the datasource could not be resolved"),
+                    notExecuted,
+                    "Call sqlQuery again with datasource set to one of " + registry.names()
+                            + ", or omit it when there is only one.");
+            logger.statementFailed(new SqlLogger.Request(displayDatasourceName(datasource), sql), error);
+            return error;
+        }
+        try {
+            return execute(dataSource, datasource, sql);
+        } catch (RuntimeException e) {
+            val error = ToolErrors.unexpected("sqlQuery", e);
+            logger.statementFailed(new SqlLogger.Request(displayDatasourceName(datasource), sql), error);
+            return error;
+        }
+    }
+
+    private String execute(DataSource dataSource, @Nullable String datasource, String sql) {
         val request = new SqlLogger.Request(displayDatasourceName(datasource), sql);
         logger.statementStarted(request);
         val jdbcTemplate = new JdbcTemplate(dataSource);

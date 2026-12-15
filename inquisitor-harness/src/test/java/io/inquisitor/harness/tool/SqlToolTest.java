@@ -17,9 +17,11 @@
 package io.inquisitor.harness.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import io.inquisitor.harness.logging.SqlLogger;
@@ -110,9 +112,24 @@ class SqlToolTest {
     }
 
     @Test
-    void rejectsUnknownDatasource() {
-        assertThatThrownBy(() -> tool.sqlQuery("other", "SELECT 1"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Unknown datasource 'other'");
+    void rejectsUnknownDatasourceAsAToolError() {
+        assertThat(tool.sqlQuery("other", "SELECT 1"))
+                .startsWith("Tool error: Unknown datasource 'other'")
+                .contains("The statement was not executed.")
+                .contains("datasource set to one of [app]");
+    }
+
+    @Test
+    void rejectsAMissingStatementWithoutExecutingAnything() {
+        val logger = mock(SqlLogger.class);
+        val loggingTool = new SqlTool(registry, logger);
+
+        // Spring AI passes null for an argument the model left out.
+        val result = loggingTool.sqlQuery(null, null);
+
+        assertThat(result).isEqualTo("Tool error: the sql argument is missing. The statement was not executed. "
+                + "Call sqlQuery again with sql set to the statement to execute.");
+        verify(logger, never()).statementStarted(any());
+        verify(logger).statementFailed(any(), eq(result));
     }
 }

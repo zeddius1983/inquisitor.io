@@ -20,12 +20,14 @@ import java.time.Duration;
 import java.util.List;
 
 import io.inquisitor.harness.model.ToolCallRecord;
+import io.inquisitor.harness.tool.ToolErrors;
 import io.inquisitor.harness.tool.TraceKeys;
 import lombok.val;
 import org.jspecify.annotations.Nullable;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 
 /**
@@ -35,7 +37,8 @@ import org.springframework.ai.tool.metadata.ToolMetadata;
  * <p>The ledger is found in the {@code ToolContext} under {@link TraceKeys#LEDGER}; the
  * runner installs a fresh one per step. If no ledger is present (a normal, non-evaluated
  * run) the wrapper is a transparent pass-through. Wrapping is purely observational — the
- * delegate's behaviour and result are unchanged.
+ * delegate's behaviour and result are unchanged. A call that throws is recorded too, with
+ * a {@linkplain ToolErrors tool error} as its result, and the exception is rethrown.
  */
 public class RecordingToolCallback implements ToolCallback {
 
@@ -64,7 +67,20 @@ public class RecordingToolCallback implements ToolCallback {
     public String call(String toolInput, @Nullable ToolContext toolContext) {
         val ledger = ledgerOf(toolContext);
         val start = System.nanoTime();
-        val result = delegate.call(toolInput, toolContext);
+        final String result;
+        try {
+            result = delegate.call(toolInput, toolContext);
+        } catch (RuntimeException e) {
+            // Spring AI usually turns a tool's exception into a result the model reads, so
+            // the model saw this call fail; record it, so the judge sees it too.
+            record(ledger, toolInput, ToolErrors.PREFIX + ToolErrors.describe(cause(e)), start);
+            throw e;
+        }
+        record(ledger, toolInput, result, start);
+        return result;
+    }
+
+    private void record(@Nullable List<ToolCallRecord> ledger, String toolInput, String result, long start) {
         if (ledger != null) {
             ledger.add(new ToolCallRecord(
                     getToolDefinition().name(),
@@ -73,7 +89,11 @@ public class RecordingToolCallback implements ToolCallback {
                     ledger.size(),
                     Duration.ofNanos(System.nanoTime() - start)));
         }
-        return result;
+    }
+
+    /** The tool's own exception: Spring AI wraps it in a {@link ToolExecutionException}. */
+    private static Throwable cause(RuntimeException e) {
+        return e instanceof ToolExecutionException && e.getCause() != null ? e.getCause() : e;
     }
 
     @SuppressWarnings("unchecked")

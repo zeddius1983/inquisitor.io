@@ -18,6 +18,8 @@ package io.inquisitor.harness.executor;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.inquisitor.harness.config.VerdictMode;
+import io.inquisitor.harness.tool.ToolErrors;
+import lombok.val;
 import org.junit.jupiter.api.Test;
 
 class HarnessSystemPromptTest {
@@ -40,5 +42,15 @@ class HarnessSystemPromptTest {
                 // The shared instructions are unchanged.
                 .contains("Tool usage rules:")
                 .contains("Never invent results");
+    }
+
+    @Test
+    void bothModesTellTheModelToRetryAfterAToolError() {
+        for (val mode : VerdictMode.values()) {
+            assertThat(HarnessSystemPrompt.text(mode))
+                    .contains("starts with \"" + ToolErrors.PREFIX.substring(0, ToolErrors.PREFIX.indexOf(':')) + "\"")
+                    .contains("call the tool again")
+                    .contains("evidence for or against an expectation");
+        }
     }
 }
