@@ -18,6 +18,7 @@ package io.inquisitor.demo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.inquisitor.demo.notification.NotificationOutbox;
 import io.inquisitor.demo.service.AccountServiceRouter;
 import io.inquisitor.demo.service.Bug;
 import lombok.val;
@@ -45,9 +46,13 @@ class FaultDetectionTests extends AbstractScenarioTests {
     @Autowired
     private AccountServiceRouter router;
 
+    @Autowired
+    private NotificationOutbox outbox;
+
     @AfterEach
     void clearBugs() {
         router.disableAllBugs();
+        outbox.clear();
     }
 
     @Test
@@ -66,6 +71,12 @@ class FaultDetectionTests extends AbstractScenarioTests {
     void catchesAnAccountOpenedInTheWrongCurrency() {
         runExpectingFailureAt(Bug.WRONG_CURRENCY,
                 "scenarios/explicit/open-account-and-deposit.md", "Open an account");
+    }
+
+    @Test
+    void catchesATransferThatSkipsNotifications() {
+        runExpectingFailureAt(Bug.TRANSFER_NOTIFICATION_SKIPPED,
+                "scenarios/explicit/transfer-notifies-both-owners.md", "Confirm both owners were notified");
     }
 
     private void runExpectingFailureAt(Bug bug, String classpathLocation, String expectedStepTitleFragment) {

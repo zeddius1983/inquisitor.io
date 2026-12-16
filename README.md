@@ -203,6 +203,37 @@ again with method set to one of GET, POST, PUT, PATCH, DELETE.
 - Responses from the application, 4xx and 5xx included, and connection failures are not
   tool errors. They are returned as before, because they are what the test is checking.
 
+## Custom tools
+
+Built-in tools cover HTTP and SQL, but real applications also have out-of-band side
+effects — emails, broker messages, audit logs, external gateways. You can expose your own
+tools to the actor in three ways:
+
+1. **Annotate a bean with `@InquisitorTool`** (recommended):
+   ```java
+   @InquisitorTool
+   class NotificationOutboxTool {
+       @Tool(description = "List outbound notifications sent to a recipient as JSON.")
+       public String outboundNotifications(
+               @ToolParam(description = "recipient name, e.g. Nadia") String recipient) {
+           ...
+       }
+   }
+   ```
+   `@InquisitorTool` is meta-annotated `@Component` (and also works on `@Bean` factory
+   methods). Plain `@Tool` beans without `@InquisitorTool` are deliberately ignored so
+   the application's own production AI tools are not exposed to the test actor.
+2. **Expose a `ToolCallback` bean** (for example via `ToolCallbacks.from(...)`).
+3. **Expose a `ToolCallbackProvider` bean** (including MCP's `SyncMcpToolCallbackProvider`).
+
+Prefer flat `String` parameters with clear `@ToolParam` descriptions (compile with
+`-parameters` so parameter names reach the schema), and return structured text or JSON.
+When the evaluation starter is enabled, calls to custom tools from all three sources —
+`@InquisitorTool` beans, `ToolCallback` beans, and `ToolCallbackProvider` beans — are
+recorded automatically so the judge sees them in the trace. See
+`inquisitor-demo`'s `NotificationOutboxTool` and `transfer-notifies-both-owners.md` for a
+complete working example.
+
 ## Harness logging
 
 Choose plain text (the default) or marker-tagged Markdown narration:
@@ -403,7 +434,7 @@ database setup.
 
 - [docs/roadmap.md](docs/roadmap.md) — what's done and what's next.
 - [docs/decisions.md](docs/decisions.md) — the "why" behind the design choices.
-- [CLAUDE.md](CLAUDE.md) — repository context and conventions (also used by AI
+- [AGENTS.md](AGENTS.md) — repository context and conventions (also used by AI
   coding agents working on this codebase).
 
 ## License

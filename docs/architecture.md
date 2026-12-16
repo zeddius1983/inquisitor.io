@@ -1,7 +1,7 @@
 # Architecture
 
 Project design and structure. For stable working context see
-[../CLAUDE.md](../CLAUDE.md); for the rationale behind individual choices see
+[../AGENTS.md](../AGENTS.md); for the rationale behind individual choices see
 [decisions.md](decisions.md); for status see [roadmap.md](roadmap.md).
 
 ## Overview
@@ -106,4 +106,4 @@ The demo (`io.inquisitor.demo`) is a conventional layered Spring Boot 4 service:
   `DataSourceAutoConfiguration` runs, so no manual setup is required.
 
 Every `package-info.java` is `@NullMarked` (JSpecify). Code style is governed by
-the `java-developer` skill (`.claude/skills/java-developer/SKILL.md`).
+the `java-developer` skill (`.agents/skills/java-developer/SKILL.md`).

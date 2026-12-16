@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 Stable, slow-changing context for working in this repo. For volatile details
 (what's done, what's next) see [docs/roadmap.md](docs/roadmap.md). For the "why"
@@ -95,7 +95,7 @@ the markdown files under `src/test/resources/scenarios/` are the test cases.
 ## Conventions
 
 Code style and framework usage are governed by the **`java-developer` skill**
-(`.claude/skills/java-developer/SKILL.md`) — treat it as authoritative. Highlights:
+(`.agents/skills/java-developer/SKILL.md`) — treat it as authoritative. Highlights:
 
 - Java 26: records, sealed interfaces + records for domain ADTs, pattern-matching
   `switch`, `_` unnamed variables, virtual threads. Prefer blocking + virtual
@@ -114,17 +114,18 @@ Code style and framework usage are governed by the **`java-developer` skill**
   via the `version` attribute (no `/v1/` paths).
 - Prefer autoconfiguration over manual `@Bean` declarations.
 
-## Agents
+## Skills
 
-Three project agents escalate by scope: `junior-developer` (well-scoped tasks),
-`senior-developer` (cross-cutting / architecture-level), `principal-developer`
-(highest-impact, long-term decisions). All follow the `java-developer` skill.
+Project skills live under `.agents/skills/` (auto-discovered by Antigravity, Codex,
+and other Agent Skills-compatible tools). The authoritative coding and framework
+reference is `.agents/skills/java-developer/SKILL.md` (with detailed topic guides in
+its `references/` directory).
 
 ## Source layout note
 
 `inquisitor-harness` is implemented: `model/` (Scenario, Step, verdict records),
-`parser/` (flexmark markdown → `Scenario`), `tool/` (`HttpRequestTool`, `SqlTool`
-+ named registries), `executor/` (`ScenarioExecutor`, the `StepRunner` seam +
+`parser/` (flexmark markdown → `Scenario`), `tool/` (`HttpRequestTool`, `SqlTool`,
+`SqlScriptTool`, `@InquisitorTool` + named registries), `executor/` (`ScenarioExecutor`, the `StepRunner` seam +
 `LlmStepRunner`, system prompts; `VerdictStrategy` selects the `submitVerdict`
 verdict tool (the starter's default) or structured output, `inquisitor.harness.verdict.mode`;
 `StepLoopLimitAdvisor` stops a step after `inquisitor.harness.step.max-model-calls`; the tools return bad arguments as a `ToolErrors` "Tool error: …" result the model retries from, never an exception). `inquisitor-harness-starter` autoconfigures it. The ergonomic
@@ -135,7 +136,8 @@ reports one sub-test per step) and re-exported by
 `ScenarioTests` (standalone, JUnit-free contract) and the `@Harness`/`@Scenario`
 suite (`ScenarioSuite`, bound to a style bucket by each subclass —
 `ExplicitScenarioSuiteTest`, `CucumberScenarioSuiteTest`; `IntentScenarioSuiteTest`
-for the natural-language bucket). Oracle calibration runs through `FaultDetectionTests`
+for the natural-language bucket; includes the custom `@InquisitorTool`
+`NotificationOutboxTool` exercising `transfer-notifies-both-owners.md`). Oracle calibration runs through `FaultDetectionTests`
 (see below).
 
 Harness run narration uses `inquisitor.harness.logging.format=plain|markdown`

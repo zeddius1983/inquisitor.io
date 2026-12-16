@@ -2,7 +2,7 @@
 
 What the system must do. For how it's structured see
 [architecture.md](architecture.md); for stable context see
-[../CLAUDE.md](../CLAUDE.md).
+[../AGENTS.md](../AGENTS.md).
 
 There are two products in this repo: the **Inquisitor harness** (the tool) and
 the **demo banking service** (its reference consumer / proving ground).

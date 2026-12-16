@@ -98,6 +98,33 @@ public class BuggyAccountServiceImpl implements AccountService {
         return new TransferSummary(reference, fromId, toId, amount);
     }
 
+    /** {@link Bug#TRANSFER_NOTIFICATION_SKIPPED}: complete the transfer without notifying either owner. */
+    @Transactional
+    public TransferSummary transferWithoutNotification(Long fromId, Long toId, BigDecimal amount) {
+        val from = clean.findById(fromId);
+        val to = clean.findById(toId);
+        if (from.balance().compareTo(amount) < 0) {
+            throw new InsufficientFundsException(fromId, from.balance(), amount);
+        }
+        val reference = UUID.randomUUID().toString();
+        accountRepository.save(from.debit(amount));
+        accountRepository.save(to.credit(amount));
+        transactionRepository.save(Transaction.builder()
+                .accountId(fromId)
+                .type(TransactionType.TRANSFER_OUT)
+                .amount(amount)
+                .reference(reference)
+                .build());
+        transactionRepository.save(Transaction.builder()
+                .accountId(toId)
+                .type(TransactionType.TRANSFER_IN)
+                .amount(amount)
+                .reference(reference)
+                .build());
+        // BUG: TransferCompleted event is never published, so neither owner is notified.
+        return new TransferSummary(reference, fromId, toId, amount);
+    }
+
     // Operations without a seeded bug delegate unchanged to the clean implementation.
 
     @Override

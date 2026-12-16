@@ -82,7 +82,13 @@ public class AccountServiceRouter implements AccountService {
 
     @Override
     public TransferSummary transfer(Long fromId, Long toId, BigDecimal amount) {
-        return route(Bug.TRANSFER_CREDIT_DROPPED).transfer(fromId, toId, amount);
+        if (activeBugs.contains(Bug.TRANSFER_CREDIT_DROPPED)) {
+            return buggy.transfer(fromId, toId, amount);
+        }
+        if (activeBugs.contains(Bug.TRANSFER_NOTIFICATION_SKIPPED)) {
+            return buggy.transferWithoutNotification(fromId, toId, amount);
+        }
+        return clean.transfer(fromId, toId, amount);
     }
 
     // Operations with no seeded bug always use the clean implementation.

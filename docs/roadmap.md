@@ -1,7 +1,7 @@
 # Roadmap
 
 Volatile status — what's done and what's next. For stable repo context see
-[../CLAUDE.md](../CLAUDE.md); for the rationale behind choices see
+[../AGENTS.md](../AGENTS.md); for the rationale behind choices see
 [decisions.md](decisions.md).
 
 The authoritative status is git history + this table.
@@ -32,6 +32,10 @@ The authoritative status is git history + this table.
 | 15D | Rich-style Markdown table rendering in terminal logs | ✅ done (`tasks/task-15d-markdown-tables.md`) |
 | 15E | ANSI code-block panels and pluggable syntax highlighting | ✅ done (`tasks/task-15e-code-block-highlighting.md`) |
 | 15F | Clean marker-only Markdown console with Powerline event headers | ✅ done (`tasks/task-15f-clean-markdown-console.md`) |
+| 19 | Custom tool demo (`NotificationOutboxTool`) + opt-in `@InquisitorTool` discovery + `TRANSFER_NOTIFICATION_SKIPPED` fault case | ✅ done (`tasks/task-19-custom-tool-demo.md`) |
+| 20 | Tool argument validation (`ToolErrors`), actor retries, provider tool recording (`ToolCallbackDecorator`), judge retry/encoding rules | ✅ done (`tasks/task-20-tool-argument-validation.md`) |
+| 21 | Give the evaluation judge the actor's tool descriptions (`ToolCatalog`) | 📝 proposed (`tasks/task-21-judge-sees-tool-descriptions.md`) |
+| 22 | Reject percent-encoded paths in `httpRequest` | 📝 proposed (`tasks/task-22-reject-percent-encoded-paths.md`) |
 | 06 | `inquisitor-mock` + `inquisitor-mock-starter` — LLM-authored dependency mocks | 🧭 design outlined, not started (`tasks/task-06`) |
 
 ## Now

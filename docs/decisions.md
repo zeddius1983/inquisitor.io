@@ -2,7 +2,7 @@
 
 The "why" behind choices that aren't obvious from the code. For current status
 see [roadmap.md](roadmap.md); for stable repo context see
-[../CLAUDE.md](../CLAUDE.md). Append new entries; don't rewrite history.
+[../AGENTS.md](../AGENTS.md). Append new entries; don't rewrite history.
 
 ## Build & language
 
@@ -98,10 +98,18 @@ see [roadmap.md](roadmap.md); for stable repo context see
   (`"app"`) — its `DataSource` by the starter, its HTTP target (random port) by
   the consumer test.
 - **Tools baked into the `ChatClient` via `defaultTools(Object...)`.** Built-ins
-  (`httpRequest`, `sqlQuery`) plus any user `ToolCallback`/`ToolCallbackProvider`
-  beans are aggregated and passed through the single unified entry point; the
-  `defaultToolCallbacks(...)` overloads are deprecated for removal in Spring AI
-  2.0.0-RC1.
+  (`httpRequest`, `sqlQuery`, `sqlScript`) plus any user `ToolCallback`,
+  `ToolCallbackProvider`, and `@InquisitorTool` beans are aggregated and passed through
+  the single unified entry point; the `defaultToolCallbacks(...)` overloads are
+  deprecated for removal in Spring AI 2.0.0-RC1.
+- **Opt-in `@InquisitorTool` for `@Tool` beans.** Scanning every Spring bean for
+  `@Tool` methods would accidentally expose an application's own production AI tools to
+  the test actor. `@InquisitorTool` (meta-annotated `@Component`, also valid on `@Bean`
+  factory methods) keeps custom-tool registration to a single annotation while staying
+  explicitly scoped to the harness. The starter collects marked beans in
+  `inquisitorChatClient` and runs their callbacks through `ToolCallbackDecorator`, so the
+  evaluation starter records them for the judge without polluting the context with an
+  extra `ToolCallbackProvider` bean.
 - **Model-dependent beans degrade gracefully.** `ChatClient`/`LlmStepRunner`
   beans are `@ConditionalOnBean(ChatModel.class)` and the autoconfig is ordered
   `afterName` the OpenAI chat autoconfig, so the context still starts when no

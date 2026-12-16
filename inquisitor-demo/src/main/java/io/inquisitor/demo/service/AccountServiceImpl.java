@@ -19,6 +19,7 @@ package io.inquisitor.demo.service;
 import io.inquisitor.demo.model.Account;
 import io.inquisitor.demo.model.Transaction;
 import io.inquisitor.demo.model.TransactionType;
+import io.inquisitor.demo.notification.TransferCompleted;
 import io.inquisitor.demo.repository.AccountRepository;
 import io.inquisitor.demo.repository.TransactionRepository;
 import io.inquisitor.demo.web.dto.AccountFilter;
@@ -26,6 +27,7 @@ import io.inquisitor.demo.web.dto.CreateAccountRequest;
 import io.inquisitor.demo.web.dto.TransactionFilter;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.support.PageableExecutionUtils;
@@ -33,6 +35,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -43,6 +46,7 @@ public class AccountServiceImpl implements AccountService {
 
     private final AccountRepository accountRepository;
     private final TransactionRepository transactionRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional
@@ -123,6 +127,8 @@ public class AccountServiceImpl implements AccountService {
                 .amount(amount)
                 .reference(reference)
                 .build());
+        eventPublisher.publishEvent(new TransferCompleted(
+                reference, fromId, from.owner(), toId, to.owner(), amount, from.currency(), Instant.now()));
         return new TransferSummary(reference, fromId, toId, amount);
     }
 
