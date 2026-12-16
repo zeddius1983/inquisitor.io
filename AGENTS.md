@@ -94,12 +94,14 @@ the markdown files under `src/test/resources/scenarios/` are the test cases.
 
 ## Conventions
 
-Code style and framework usage are governed by the **`java-developer` skill**
-(`.agents/skills/java-developer/SKILL.md`) — treat it as authoritative. Highlights:
-
-- Java 26: records, sealed interfaces + records for domain ADTs, pattern-matching
-  `switch`, `_` unnamed variables, virtual threads. Prefer blocking + virtual
-  threads over reactive.
+- Modern Java (libraries compile to `release = 21`, `inquisitor-demo` to `26`
+  with preview): records, sealed interfaces + records for domain ADTs,
+  pattern-matching `switch` expressions, `_` unnamed variables, virtual threads.
+  Prefer blocking + virtual threads over reactive.
+- Prefer immutable collections (`List.of()`, `Map.of()`, `Set.of()`,
+  `List.copyOf()`), pure methods, and pragmatic functional style (`Optional`,
+  streams, method references) without forcing it where a simple `if` or loop is
+  clearer.
 - **JSpecify** null safety: every `package-info.java` is `@NullMarked`; mark
   nullable params/returns with `@Nullable`. Return `Optional`, never `null`.
 - **Spring Data JDBC** by default (not JPA). **Flyway** for migrations.
@@ -113,13 +115,6 @@ Code style and framework usage are governed by the **`java-developer` skill**
   Resilience4j); `@ImportHttpServices` for HTTP clients; native API versioning
   via the `version` attribute (no `/v1/` paths).
 - Prefer autoconfiguration over manual `@Bean` declarations.
-
-## Skills
-
-Project skills live under `.agents/skills/` (auto-discovered by Antigravity, Codex,
-and other Agent Skills-compatible tools). The authoritative coding and framework
-reference is `.agents/skills/java-developer/SKILL.md` (with detailed topic guides in
-its `references/` directory).
 
 ## Source layout note
 
