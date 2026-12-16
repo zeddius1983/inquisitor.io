@@ -36,6 +36,7 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -63,6 +64,10 @@ public record MemoKey(
 
     private static final JsonMapper STRICT_TREE_MAPPER = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(DeserializationFeature.USE_BIG_INTEGER_FOR_INTS)
+            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
             .build();
 
     public MemoKey {
@@ -197,8 +202,8 @@ public record MemoKey(
         }
         try {
             val tree = STRICT_TREE_MAPPER.readTree(stripped);
-            val sorted = sortJsonKeys(tree, jsonMapper);
-            return jsonMapper.writeValueAsString(sorted);
+            val sorted = sortJsonKeys(tree, STRICT_TREE_MAPPER);
+            return STRICT_TREE_MAPPER.writeValueAsString(sorted);
         } catch (JacksonException ignored) {
             return text;
         }

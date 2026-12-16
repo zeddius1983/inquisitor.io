@@ -54,6 +54,9 @@ class LlmMockResponseGeneratorTest {
     record OrderResponse(OrderDetails details, List<LineItem> items) {
     }
 
+    record StrictPayload(int count, boolean active, String label) {
+    }
+
     private static final MockEndpoint FX_ENDPOINT = new MockEndpoint(
             "GET",
             "/rates/{base}/{quote}",
@@ -211,6 +214,43 @@ class LlmMockResponseGeneratorTest {
                 .isInstanceOf(MockGenerationException.class)
                 .hasMessageContaining("items[0].price")
                 .hasMessageContaining("null element at 'items[0]'");
+    }
+
+    @Test
+    void rejectsLossyAndScalarCoercionsOn2xxTypedResponses() {
+        val strictEndpoint = new MockEndpoint(
+                "GET",
+                "/stats",
+                StrictPayload.class,
+                "Return strict payload",
+                Set.of());
+        val req = new MockHttpRequest("GET", "/stats", Map.of(), Map.of(), Map.of(), null);
+
+        // Attempt 1 returns fractional float 1.5 for int 'count'; Attempt 2 fixes it to integer 2.
+        val floatToIntRepairModel = new ScriptedChatModel(
+                "{\"status\":200,\"headers\":{},\"body\":{\"count\":1.5,\"active\":true,\"label\":\"ok\"}}",
+                "{\"status\":200,\"headers\":{},\"body\":{\"count\":2,\"active\":true,\"label\":\"ok\"}}");
+        val generator = new LlmMockResponseGenerator(ChatClient.create(floatToIntRepairModel));
+
+        val repaired = generator.generate("metrics", strictEndpoint, req);
+        assertThat(repaired.status()).isEqualTo(200);
+        assertThat(repaired.body()).isNotNull();
+        assertThat(repaired.body().get("count").intValue()).isEqualTo(2);
+        assertThat(floatToIntRepairModel.prompts).hasSize(2);
+
+        // Also reject string-to-int, string-to-boolean, and number-to-string scalar coercions
+        for (val invalidBody : List.of(
+                "{\"count\":\"42\",\"active\":true,\"label\":\"ok\"}",
+                "{\"count\":1,\"active\":\"true\",\"label\":\"ok\"}",
+                "{\"count\":1,\"active\":true,\"label\":123}")) {
+            val strictGenerator = new LlmMockResponseGenerator(ChatClient.create(
+                    new ScriptedChatModel(
+                            "{\"status\":200,\"headers\":{},\"body\":" + invalidBody + "}",
+                            "{\"status\":200,\"headers\":{},\"body\":" + invalidBody + "}")));
+            assertThatThrownBy(() -> strictGenerator.generate("metrics", strictEndpoint, req))
+                    .as("Expected rejection for coerced body: %s", invalidBody)
+                    .isInstanceOf(MockGenerationException.class);
+        }
     }
 
     private static final class ScriptedChatModel implements ChatModel {

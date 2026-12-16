@@ -46,8 +46,13 @@ import org.springframework.ai.chat.messages.UserMessage;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.cfg.CoercionAction;
+import tools.jackson.databind.cfg.CoercionInputShape;
+import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.type.LogicalType;
 
 /**
  * {@link MockResponseGenerator} backed by an isolated Spring AI {@link ChatClient}.
@@ -218,7 +223,7 @@ public class LlmMockResponseGenerator implements MockResponseGenerator {
         }
 
         val statusNode = envelope.get("status");
-        if (statusNode == null || !statusNode.isIntegralNumber()) {
+        if (statusNode == null || !statusNode.isIntegralNumber() || !statusNode.canConvertToInt()) {
             throw new ValidationException("Envelope is missing required integer field 'status'");
         }
         val status = statusNode.asInt();
@@ -256,17 +261,29 @@ public class LlmMockResponseGenerator implements MockResponseGenerator {
         }
         val headers = new LinkedHashMap<String, String>();
         for (val prop : obj.properties()) {
+            val headerName = prop.getKey();
+            if (headerName.isBlank() || containsCrLf(headerName)) {
+                throw new ValidationException("Invalid HTTP header name '" + headerName + "'");
+            }
             val valNode = prop.getValue();
             if (valNode == null || valNode.isNull()) {
                 continue;
             }
-            if (!valNode.isValueNode()) {
+            if (!valNode.isString()) {
                 throw new ValidationException(
-                        "Header '" + prop.getKey() + "' value must be a string or scalar, got " + valNode.getNodeType());
+                        "Header '" + headerName + "' value must be a JSON string, got " + valNode.getNodeType());
             }
-            headers.put(prop.getKey(), valNode.asString());
+            val headerValue = valNode.asString();
+            if (containsCrLf(headerValue)) {
+                throw new ValidationException("Header '" + headerName + "' value must not contain CR/LF");
+            }
+            headers.put(headerName, headerValue);
         }
         return headers;
+    }
+
+    private static boolean containsCrLf(String value) {
+        return value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0;
     }
 
     private void validateTypedBody(JsonNode body, Class<?> responseType) throws ValidationException {
@@ -440,6 +457,17 @@ public class LlmMockResponseGenerator implements MockResponseGenerator {
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .enable(DeserializationFeature.USE_BIG_INTEGER_FOR_INTS)
+                .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+                .withCoercionConfig(LogicalType.Textual, cfg -> {
+                    cfg.setCoercion(CoercionInputShape.Integer, CoercionAction.Fail);
+                    cfg.setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
+                    cfg.setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail);
+                })
                 .build();
     }
 

@@ -32,6 +32,8 @@ import io.inquisitor.mock.llm.ResponseSchemas;
 import lombok.val;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 class MemoStoreTest {
@@ -42,7 +44,11 @@ class MemoStoreTest {
     record FxRateV2(String base, String quote, BigDecimal rate, String provider) {
     }
 
-    private final JsonMapper mapper = JsonMapper.shared();
+    private final JsonMapper mapper = JsonMapper.builder()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(DeserializationFeature.USE_BIG_INTEGER_FOR_INTS)
+            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+            .build();
 
     @Test
     void canonicalKeyIgnoresQueryKeyOrderJsonFieldOrderAndUnoptedHeaders() {
@@ -137,6 +143,34 @@ class MemoStoreTest {
                 MemoKey.from("s3", objectEndpoint, spacesOnly, null, mapper).requestHash(),
                 MemoKey.from("s3", objectEndpoint, absentBody, null, mapper).requestHash());
         assertThat(hashes).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void preservesHighPrecisionDecimalsAndBigIntegersWhenCanonicalizingJsonBodies() {
+        val endpoint = MockEndpoint.builder("POST", "/ledger")
+                .rule("Record high-precision entry")
+                .build();
+
+        val dec1 = new MockHttpRequest(
+                "POST", "/ledger", Map.of(), Map.of(), Map.of(), "{\"amount\": 9007199254740992.0}");
+        val dec2 = new MockHttpRequest(
+                "POST", "/ledger", Map.of(), Map.of(), Map.of(), "{\"amount\": 9007199254740993.0}");
+        assertThat(MemoKey.from("ledger", endpoint, dec1, null, mapper).requestHash())
+                .isNotEqualTo(MemoKey.from("ledger", endpoint, dec2, null, mapper).requestHash());
+
+        val scale1 = new MockHttpRequest(
+                "POST", "/ledger", Map.of(), Map.of(), Map.of(), "{\"amount\": 10.0}");
+        val scale2 = new MockHttpRequest(
+                "POST", "/ledger", Map.of(), Map.of(), Map.of(), "{\"amount\": 10.00}");
+        assertThat(MemoKey.from("ledger", endpoint, scale1, null, mapper).requestHash())
+                .isNotEqualTo(MemoKey.from("ledger", endpoint, scale2, null, mapper).requestHash());
+
+        val bigInt1 = new MockHttpRequest(
+                "POST", "/ledger", Map.of(), Map.of(), Map.of(), "{\"id\": 9223372036854775808}");
+        val bigInt2 = new MockHttpRequest(
+                "POST", "/ledger", Map.of(), Map.of(), Map.of(), "{\"id\": 9223372036854775809}");
+        assertThat(MemoKey.from("ledger", endpoint, bigInt1, null, mapper).requestHash())
+                .isNotEqualTo(MemoKey.from("ledger", endpoint, bigInt2, null, mapper).requestHash());
     }
 
     @Test
