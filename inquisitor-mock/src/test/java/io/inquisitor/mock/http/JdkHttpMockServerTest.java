@@ -318,4 +318,41 @@ class JdkHttpMockServerTest {
             assertThat(res.body()).contains("Internal mock server error");
         }
     }
+
+    @Test
+    void encodedSlashInDifferentPathSegmentsDoesNotCollideInMemoCache() throws Exception {
+        val upstream = MockUpstream.http("storage")
+                .get("/objects/{bucket}/{key}", "Return bucket and key")
+                .build();
+
+        val calls = new AtomicInteger();
+        MockResponseGenerator generator = (u, ep, req) -> {
+            calls.incrementAndGet();
+            val node = mapper.createObjectNode();
+            node.put("bucket", req.pathVariables().get("bucket"));
+            node.put("key", req.pathVariables().get("key"));
+            return MockHttpResponse.json(200, node);
+        };
+
+        try (val server = new JdkHttpMockServer(
+                upstream,
+                new InMemoryMemoStore(),
+                MissPolicy.GENERATE,
+                generator,
+                new InteractionRecorder()).start()) {
+
+            val res1 = httpClient.send(
+                    HttpRequest.newBuilder(URI.create(server.baseUrl() + "/objects/a%2Fb/c")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            val res2 = httpClient.send(
+                    HttpRequest.newBuilder(URI.create(server.baseUrl() + "/objects/a/b%2Fc")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+
+            assertThat(calls.get()).isEqualTo(2);
+            assertThat(mapper.readTree(res1.body()).get("bucket").asString()).isEqualTo("a/b");
+            assertThat(mapper.readTree(res1.body()).get("key").asString()).isEqualTo("c");
+            assertThat(mapper.readTree(res2.body()).get("bucket").asString()).isEqualTo("a");
+            assertThat(mapper.readTree(res2.body()).get("key").asString()).isEqualTo("b/c");
+        }
+    }
 }

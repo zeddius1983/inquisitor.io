@@ -17,12 +17,18 @@
 package io.inquisitor.mock.llm;
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedArrayType;
+import java.lang.reflect.AnnotatedParameterizedType;
+import java.lang.reflect.AnnotatedType;
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import io.inquisitor.mock.MockEndpoint;
@@ -167,7 +173,7 @@ public class LlmMockResponseGenerator implements MockResponseGenerator {
         sb.append("Path variables: ").append(request.pathVariables()).append('\n');
         sb.append("Query parameters: ").append(request.queryParams()).append('\n');
         sb.append("Headers: ").append(sanitizedHeaders(request.headers())).append('\n');
-        sb.append("Body: ").append(request.body() == null || request.body().isBlank() ? "<empty>" : request.body())
+        sb.append("Body: ").append(request.body() == null || request.body().isEmpty() ? "<empty>" : request.body())
                 .append('\n');
         return sb.toString();
     }
@@ -274,33 +280,129 @@ public class LlmMockResponseGenerator implements MockResponseGenerator {
         if (instance == null) {
             throw new ValidationException("2xx 'body' deserialized to null for " + responseType.getSimpleName());
         }
-        if (responseType.isRecord()) {
-            validateRequiredRecordComponents(instance, responseType);
+        val visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+        validateRequiredFieldsRecursively(instance, null, responseType.getSimpleName(), "", visited);
+    }
+
+    private static void validateRequiredFieldsRecursively(
+            Object value,
+            @Nullable AnnotatedType declaredType,
+            String rootTypeName,
+            String path,
+            Set<Object> visited) throws ValidationException {
+        if (!visited.add(value)) {
+            return;
+        }
+
+        val type = value.getClass();
+        if (type.isRecord()) {
+            RecordComponent[] components = type.getRecordComponents();
+            if (components == null) {
+                return;
+            }
+            for (val component : components) {
+                val fieldPath = path.isEmpty() ? component.getName() : path + "." + component.getName();
+                Object fieldValue;
+                try {
+                    val accessor = component.getAccessor();
+                    accessor.setAccessible(true);
+                    fieldValue = accessor.invoke(value);
+                } catch (ReflectiveOperationException ignored) {
+                    continue;
+                }
+                if (fieldValue == null) {
+                    if (!isNullableComponent(component)) {
+                        throw new ValidationException("2xx 'body' for " + rootTypeName
+                                + " is missing required non-null field '" + fieldPath + "'");
+                    }
+                } else {
+                    validateRequiredFieldsRecursively(
+                            fieldValue, component.getAnnotatedType(), rootTypeName, fieldPath, visited);
+                }
+            }
+            return;
+        }
+
+        if (value instanceof Optional<?> optional) {
+            if (optional.isPresent()) {
+                validateRequiredFieldsRecursively(
+                        optional.get(), typeArgument(declaredType, 0), rootTypeName, path, visited);
+            }
+            return;
+        }
+
+        if (value instanceof Iterable<?> iterable) {
+            val elemType = typeArgument(declaredType, 0);
+            val elemNullable = isNullableAnnotatedType(elemType);
+            int index = 0;
+            for (val element : iterable) {
+                val elemPath = path + "[" + index + "]";
+                if (element == null) {
+                    if (!elemNullable) {
+                        throw new ValidationException("2xx 'body' for " + rootTypeName
+                                + " contains null element at '" + elemPath + "'");
+                    }
+                } else {
+                    validateRequiredFieldsRecursively(element, elemType, rootTypeName, elemPath, visited);
+                }
+                index++;
+            }
+            return;
+        }
+
+        if (value instanceof Map<?, ?> map) {
+            val keyType = typeArgument(declaredType, 0);
+            val valType = typeArgument(declaredType, 1);
+            val valNullable = isNullableAnnotatedType(valType);
+            for (val entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    validateRequiredFieldsRecursively(
+                            entry.getKey(), keyType, rootTypeName, path + "{key}", visited);
+                }
+                val entryPath = path + "[" + entry.getKey() + "]";
+                if (entry.getValue() == null) {
+                    if (!valNullable) {
+                        throw new ValidationException("2xx 'body' for " + rootTypeName
+                                + " contains null value at '" + entryPath + "'");
+                    }
+                } else {
+                    validateRequiredFieldsRecursively(
+                            entry.getValue(), valType, rootTypeName, entryPath, visited);
+                }
+            }
+            return;
+        }
+
+        if (value instanceof Object[] array) {
+            val elemType = declaredType instanceof AnnotatedArrayType arrType
+                    ? arrType.getAnnotatedGenericComponentType()
+                    : null;
+            val elemNullable = isNullableAnnotatedType(elemType);
+            for (int i = 0; i < array.length; i++) {
+                val elemPath = path + "[" + i + "]";
+                val element = array[i];
+                if (element == null) {
+                    if (!elemNullable) {
+                        throw new ValidationException("2xx 'body' for " + rootTypeName
+                                + " contains null element at '" + elemPath + "'");
+                    }
+                } else {
+                    validateRequiredFieldsRecursively(element, elemType, rootTypeName, elemPath, visited);
+                }
+            }
         }
     }
 
-    private static void validateRequiredRecordComponents(Object instance, Class<?> recordType)
-            throws ValidationException {
-        RecordComponent[] components = recordType.getRecordComponents();
-        if (components == null) {
-            return;
+    private static @Nullable AnnotatedType typeArgument(@Nullable AnnotatedType type, int index) {
+        if (type instanceof AnnotatedParameterizedType parameterized) {
+            val args = parameterized.getAnnotatedActualTypeArguments();
+            return index < args.length ? args[index] : null;
         }
-        for (val component : components) {
-            if (isNullableComponent(component)) {
-                continue;
-            }
-            try {
-                val accessor = component.getAccessor();
-                accessor.setAccessible(true);
-                val value = accessor.invoke(instance);
-                if (value == null) {
-                    throw new ValidationException("2xx 'body' for " + recordType.getSimpleName()
-                            + " is missing required non-null field '" + component.getName() + "'");
-                }
-            } catch (ReflectiveOperationException ignored) {
-                // Non-accessible private record in another module; treeToValue already succeeded.
-            }
-        }
+        return null;
+    }
+
+    private static boolean isNullableAnnotatedType(@Nullable AnnotatedType type) {
+        return type != null && hasNullableAnnotation(type.getAnnotations());
     }
 
     private static boolean isNullableComponent(RecordComponent component) {

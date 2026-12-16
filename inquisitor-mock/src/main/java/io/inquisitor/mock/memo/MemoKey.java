@@ -34,6 +34,7 @@ import io.inquisitor.mock.RecordedInteraction;
 import lombok.val;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -53,22 +54,29 @@ public record MemoKey(
         String endpointId,
         String method,
         String normalizedPath,
+        Map<String, String> sortedPathVariables,
         Map<String, List<String>> sortedQueryParams,
         Map<String, List<String>> matchedHeaders,
         @Nullable String canonicalBody,
         String requestHash,
         String contractFingerprint) {
 
+    private static final JsonMapper STRICT_TREE_MAPPER = JsonMapper.builder()
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
+
     public MemoKey {
         Objects.requireNonNull(upstream, "upstream");
         Objects.requireNonNull(endpointId, "endpointId");
         Objects.requireNonNull(method, "method");
         Objects.requireNonNull(normalizedPath, "normalizedPath");
+        Objects.requireNonNull(sortedPathVariables, "sortedPathVariables");
         Objects.requireNonNull(sortedQueryParams, "sortedQueryParams");
         Objects.requireNonNull(matchedHeaders, "matchedHeaders");
         Objects.requireNonNull(requestHash, "requestHash");
         Objects.requireNonNull(contractFingerprint, "contractFingerprint");
 
+        sortedPathVariables = Collections.unmodifiableMap(new LinkedHashMap<>(sortedPathVariables));
         sortedQueryParams = Collections.unmodifiableMap(new LinkedHashMap<>(sortedQueryParams));
         matchedHeaders = Collections.unmodifiableMap(new LinkedHashMap<>(matchedHeaders));
     }
@@ -87,6 +95,7 @@ public record MemoKey(
         val normalizedUpstream = upstream.strip();
         val normalizedMethod = request.method().strip().toUpperCase(Locale.ROOT);
         val normalizedPath = normalizePath(request.path());
+        val sortedPathVars = new TreeMap<>(request.pathVariables());
         val sortedQuery = sortMultimap(request.queryParams());
         val relevantHeaders = extractRelevantHeaders(endpoint, request.headers());
         val canonicalBody = canonicalizeBody(request.body(), jsonMapper);
@@ -98,6 +107,7 @@ public record MemoKey(
                         endpoint.id(),
                         normalizedMethod,
                         normalizedPath,
+                        sortedPathVars,
                         sortedQuery,
                         relevantHeaders,
                         canonicalBody == null ? Map.of("nullBody", true) : Map.of("body", canonicalBody)));
@@ -117,6 +127,7 @@ public record MemoKey(
                 endpoint.id(),
                 normalizedMethod,
                 normalizedPath,
+                sortedPathVars,
                 sortedQuery,
                 relevantHeaders,
                 canonicalBody,
@@ -169,19 +180,23 @@ public record MemoKey(
     }
 
     private static @Nullable String canonicalizeBody(@Nullable String body, JsonMapper jsonMapper) {
-        if (body == null) {
+        if (body == null || body.isEmpty()) {
             return null;
         }
-        val stripped = body.strip();
-        if (stripped.isEmpty()) {
-            return null;
+        if (body.strip().isEmpty()) {
+            // Preserve whitespace-only text bodies verbatim rather than collapsing to null.
+            return body;
         }
-        return canonicalizeJsonOrRaw(stripped, jsonMapper);
+        return canonicalizeJsonOrRaw(body, jsonMapper);
     }
 
     private static String canonicalizeJsonOrRaw(String text, JsonMapper jsonMapper) {
+        val stripped = text.strip();
+        if (stripped.isEmpty()) {
+            return text;
+        }
         try {
-            val tree = jsonMapper.readTree(text);
+            val tree = STRICT_TREE_MAPPER.readTree(stripped);
             val sorted = sortJsonKeys(tree, jsonMapper);
             return jsonMapper.writeValueAsString(sorted);
         } catch (JacksonException ignored) {

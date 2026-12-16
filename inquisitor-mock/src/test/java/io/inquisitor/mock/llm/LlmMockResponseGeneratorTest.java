@@ -45,6 +45,15 @@ class LlmMockResponseGeneratorTest {
     record FxRateResponse(String base, String quote, BigDecimal rate, @Nullable String note) {
     }
 
+    record OrderDetails(String id, @Nullable String coupon) {
+    }
+
+    record LineItem(String sku, BigDecimal price) {
+    }
+
+    record OrderResponse(OrderDetails details, List<LineItem> items) {
+    }
+
     private static final MockEndpoint FX_ENDPOINT = new MockEndpoint(
             "GET",
             "/rates/{base}/{quote}",
@@ -143,6 +152,65 @@ class LlmMockResponseGeneratorTest {
                 .hasMessageContaining("attempt 1:")
                 .hasMessageContaining("attempt 2:");
         assertThat(model.prompts).hasSize(2);
+    }
+
+    @Test
+    void validatesRequiredFieldsInsideNestedRecordsAndCollections() {
+        val orderEndpoint = new MockEndpoint(
+                "GET",
+                "/orders/{id}",
+                OrderResponse.class,
+                "Return order with details and line items",
+                Set.of());
+        val orderReq = new MockHttpRequest("GET", "/orders/42", Map.of("id", "42"), Map.of(), Map.of(), null);
+
+        // Attempt 1 omits nested details.id; Attempt 2 fixes details.id and provides valid items.
+        val nestedRecordModel = new ScriptedChatModel(
+                """
+                {
+                  "status": 200,
+                  "headers": {},
+                  "body": { "details": {}, "items": [{ "sku": "SKU-1", "price": 10.50 }] }
+                }
+                """,
+                """
+                {
+                  "status": 200,
+                  "headers": {},
+                  "body": { "details": { "id": "ord-42" }, "items": [{ "sku": "SKU-1", "price": 10.50 }] }
+                }
+                """);
+        val generator = new LlmMockResponseGenerator(ChatClient.create(nestedRecordModel));
+
+        val response = generator.generate("orders", orderEndpoint, orderReq);
+
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(nestedRecordModel.prompts).hasSize(2);
+        assertThat(nestedRecordModel.prompts.get(1).getInstructions().getLast().getText())
+                .contains("missing required non-null field 'details.id'");
+
+        // Also verify required fields inside collection elements (items[0].price) and null elements are rejected.
+        val collectionItemModel = new ScriptedChatModel(
+                """
+                {
+                  "status": 200,
+                  "headers": {},
+                  "body": { "details": { "id": "ord-42" }, "items": [{ "sku": "SKU-1" }] }
+                }
+                """,
+                """
+                {
+                  "status": 200,
+                  "headers": {},
+                  "body": { "details": { "id": "ord-42" }, "items": [null] }
+                }
+                """);
+        val failingGenerator = new LlmMockResponseGenerator(ChatClient.create(collectionItemModel));
+
+        assertThatThrownBy(() -> failingGenerator.generate("orders", orderEndpoint, orderReq))
+                .isInstanceOf(MockGenerationException.class)
+                .hasMessageContaining("items[0].price")
+                .hasMessageContaining("null element at 'items[0]'");
     }
 
     private static final class ScriptedChatModel implements ChatModel {

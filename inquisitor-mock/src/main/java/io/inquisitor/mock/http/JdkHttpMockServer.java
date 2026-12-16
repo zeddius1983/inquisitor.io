@@ -489,8 +489,12 @@ public class JdkHttpMockServer implements AutoCloseable {
             if (i > 0) {
                 sb.append('/');
             }
-            val safePlus = segments[i].replace("+", "%2B");
-            sb.append(URLDecoder.decode(safePlus, StandardCharsets.UTF_8));
+            // Preserve '+' literally and keep '%2F'/'%2f' encoded so segment boundaries
+            // are never collapsed (e.g. '/objects/a%2Fb/c' vs '/objects/a/b%2Fc').
+            val safeSegment = segments[i]
+                    .replace("+", "%2B")
+                    .replaceAll("(?i)%2f", "%252F");
+            sb.append(URLDecoder.decode(safeSegment, StandardCharsets.UTF_8));
         }
         return sb.toString();
     }

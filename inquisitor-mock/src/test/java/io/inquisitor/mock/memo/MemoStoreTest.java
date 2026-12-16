@@ -107,6 +107,39 @@ class MemoStoreTest {
     }
 
     @Test
+    void preservesPathVariableBoundariesAndNonJsonBodyWhitespace() {
+        val objectEndpoint = MockEndpoint.builder("POST", "/objects/{bucket}/{key}")
+                .rule("Store text payload")
+                .build();
+
+        // Even if decoded paths looked alike, distinct pathVariables must produce distinct hashes.
+        val bucketSlash = new MockHttpRequest(
+                "POST", "/objects/a/b/c", Map.of("bucket", "a/b", "key", "c"), Map.of(), Map.of(), "hello");
+        val keySlash = new MockHttpRequest(
+                "POST", "/objects/a/b/c", Map.of("bucket", "a", "key", "b/c"), Map.of(), Map.of(), "hello");
+
+        assertThat(MemoKey.from("s3", objectEndpoint, bucketSlash, null, mapper).requestHash())
+                .isNotEqualTo(MemoKey.from("s3", objectEndpoint, keySlash, null, mapper).requestHash());
+
+        // Non-JSON plain-text bodies must preserve leading/trailing whitespace and whitespace-only bodies.
+        val trimmedText = new MockHttpRequest(
+                "POST", "/objects/b/k", Map.of("bucket", "b", "key", "k"), Map.of(), Map.of(), "hello");
+        val paddedText = new MockHttpRequest(
+                "POST", "/objects/b/k", Map.of("bucket", "b", "key", "k"), Map.of(), Map.of(), " hello ");
+        val spacesOnly = new MockHttpRequest(
+                "POST", "/objects/b/k", Map.of("bucket", "b", "key", "k"), Map.of(), Map.of(), "   ");
+        val absentBody = new MockHttpRequest(
+                "POST", "/objects/b/k", Map.of("bucket", "b", "key", "k"), Map.of(), Map.of(), null);
+
+        val hashes = List.of(
+                MemoKey.from("s3", objectEndpoint, trimmedText, null, mapper).requestHash(),
+                MemoKey.from("s3", objectEndpoint, paddedText, null, mapper).requestHash(),
+                MemoKey.from("s3", objectEndpoint, spacesOnly, null, mapper).requestHash(),
+                MemoKey.from("s3", objectEndpoint, absentBody, null, mapper).requestHash());
+        assertThat(hashes).doesNotHaveDuplicates();
+    }
+
+    @Test
     void optedInSensitiveMatchHeaderDistinguishesRequestsWithoutPersistingRawSecret(@TempDir Path tempDir)
             throws Exception {
         val endpoint = MockEndpoint.builder("GET", "/me")
