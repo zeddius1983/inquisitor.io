@@ -83,6 +83,30 @@ class MemoStoreTest {
     }
 
     @Test
+    void distinguishesCommaContainingSingleValueFromMultiValueQueryAndHeaders() {
+        val endpoint = MockEndpoint.builder("GET", "/search")
+                .rule("Search items")
+                .matchHeaders("X-Tag")
+                .build();
+
+        val singleQueryVal = new MockHttpRequest(
+                "GET", "/search", Map.of(), Map.of("q", List.of("a, b")), Map.of(), null);
+        val multiQueryVal = new MockHttpRequest(
+                "GET", "/search", Map.of(), Map.of("q", List.of("a", "b")), Map.of(), null);
+
+        assertThat(MemoKey.from("catalog", endpoint, singleQueryVal, null, mapper).requestHash())
+                .isNotEqualTo(MemoKey.from("catalog", endpoint, multiQueryVal, null, mapper).requestHash());
+
+        val singleHeaderVal = new MockHttpRequest(
+                "GET", "/search", Map.of(), Map.of(), Map.of("x-tag", List.of("a, b")), null);
+        val multiHeaderVal = new MockHttpRequest(
+                "GET", "/search", Map.of(), Map.of(), Map.of("x-tag", List.of("a", "b")), null);
+
+        assertThat(MemoKey.from("catalog", endpoint, singleHeaderVal, null, mapper).requestHash())
+                .isNotEqualTo(MemoKey.from("catalog", endpoint, multiHeaderVal, null, mapper).requestHash());
+    }
+
+    @Test
     void optedInSensitiveMatchHeaderDistinguishesRequestsWithoutPersistingRawSecret(@TempDir Path tempDir)
             throws Exception {
         val endpoint = MockEndpoint.builder("GET", "/me")

@@ -30,6 +30,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -76,6 +79,7 @@ public class JdkHttpMockServer implements AutoCloseable {
     private final @Nullable MockResponseGenerator generator;
     private final InteractionRecorder recorder;
     private final JsonMapper jsonMapper;
+    private final ConcurrentHashMap<String, CompletableFuture<MockHttpResponse>> inFlight = new ConcurrentHashMap<>();
 
     private @Nullable HttpServer server;
     private @Nullable ExecutorService executor;
@@ -173,49 +177,62 @@ public class JdkHttpMockServer implements AutoCloseable {
 
     private void handleExchange(HttpExchange exchange) throws IOException {
         try (exchange) {
-            val method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
-            val uri = exchange.getRequestURI();
-            val path = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : decodePathPreservingSlashes(uri.getRawPath());
-            val rawPathForMatch = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
-            val queryParams = parseQuery(uri.getRawQuery());
-            val headers = extractHeaders(exchange);
-            val bodyBytes = exchange.getRequestBody().readAllBytes();
-            val requestBody = bodyBytes.length == 0 ? null : new String(bodyBytes, StandardCharsets.UTF_8);
+            try {
+                val method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
+                val uri = exchange.getRequestURI();
+                val path = uri.getRawPath() == null || uri.getRawPath().isEmpty()
+                        ? "/"
+                        : decodePathPreservingSlashes(uri.getRawPath());
+                val rawPathForMatch = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
+                val queryParams = parseQuery(uri.getRawQuery());
+                val headers = extractHeaders(exchange);
+                val bodyBytes = exchange.getRequestBody().readAllBytes();
+                val requestBody = bodyBytes.length == 0 ? null : new String(bodyBytes, StandardCharsets.UTF_8);
 
-            val matched = findEndpoint(method, rawPathForMatch);
-            if (matched == null) {
-                val diagnostic = diagnosticResponse(
-                        501,
-                        "Unmatched mock endpoint",
-                        "No endpoint on mock upstream '" + upstream.name() + "' matched " + method + " " + path);
-                recordInteraction(method, path, queryParams, headers, requestBody, diagnostic, InteractionSource.UNMATCHED_ENDPOINT);
-                writeResponse(exchange, method, diagnostic);
-                return;
-            }
-
-            val mockRequest = new MockHttpRequest(
-                    method,
-                    path,
-                    matched.pathVariables(),
-                    queryParams,
-                    headers,
-                    requestBody);
-            val endpoint = matched.endpoint();
-            val schemaJson = ResponseSchemas.schemaFor(endpoint.responseType());
-            val memoKey = MemoKey.from(upstream.name(), endpoint, mockRequest, schemaJson, jsonMapper);
-
-            switch (memoStore.lookup(memoKey)) {
-                case MemoLookup.Hit hit -> {
-                    recordInteraction(method, path, queryParams, headers, requestBody, hit.response(), InteractionSource.MEMO_HIT);
-                    writeResponse(exchange, method, hit.response());
+                val matched = findEndpoint(method, rawPathForMatch);
+                if (matched == null) {
+                    val diagnostic = diagnosticResponse(
+                            501,
+                            "Unmatched mock endpoint",
+                            "No endpoint on mock upstream '" + upstream.name() + "' matched " + method + " " + path);
+                    recordInteraction(
+                            method, path, queryParams, headers, requestBody, diagnostic,
+                            InteractionSource.UNMATCHED_ENDPOINT);
+                    writeResponse(exchange, method, diagnostic);
+                    return;
                 }
-                case MemoLookup.Stale stale -> handleStale(exchange, endpoint, mockRequest, memoKey, stale);
-                case MemoLookup.Miss miss -> handleMiss(exchange, endpoint, mockRequest, memoKey);
+
+                val mockRequest = new MockHttpRequest(
+                        method,
+                        path,
+                        matched.pathVariables(),
+                        queryParams,
+                        headers,
+                        requestBody);
+                val endpoint = matched.endpoint();
+                val schemaJson = ResponseSchemas.schemaFor(endpoint.responseType());
+                val memoKey = MemoKey.from(upstream.name(), endpoint, mockRequest, schemaJson, jsonMapper);
+
+                switch (memoStore.lookup(memoKey)) {
+                    case MemoLookup.Hit hit -> {
+                        recordInteraction(
+                                method, path, queryParams, headers, requestBody, hit.response(),
+                                InteractionSource.MEMO_HIT);
+                        writeResponse(exchange, method, hit.response());
+                    }
+                    case MemoLookup.Stale stale -> handleStale(exchange, endpoint, mockRequest, memoKey, stale);
+                    case MemoLookup.Miss miss -> handleMiss(exchange, endpoint, mockRequest, memoKey);
+                }
+            } catch (RuntimeException e) {
+                log.error("Unexpected failure handling request on mock upstream '{}'", upstream.name(), e);
+                if (exchange.getResponseCode() == -1) {
+                    val fallback = diagnosticResponse(
+                            500,
+                            "Internal mock server error",
+                            Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+                    writeResponse(exchange, exchange.getRequestMethod(), fallback);
+                }
             }
-        } catch (RuntimeException e) {
-            log.error("Unexpected failure handling request on mock upstream '{}'", upstream.name(), e);
-            val fallback = diagnosticResponse(500, "Internal mock server error", Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
-            writeResponse(exchange, exchange.getRequestMethod(), fallback);
         }
     }
 
@@ -280,38 +297,97 @@ public class JdkHttpMockServer implements AutoCloseable {
             MockHttpRequest request,
             MemoKey memoKey,
             boolean overwrite) throws IOException {
-        MockHttpResponse generated;
-        try {
-            generated = Objects.requireNonNull(generator).generate(upstream.name(), endpoint, request);
-        } catch (RuntimeException e) {
-            log.warn("Mock LLM generation failed for upstream '{}' ({} {}): {}",
-                    upstream.name(), request.method(), request.path(), e.getMessage());
-            val diagnostic = diagnosticResponse(
-                    502,
-                    "Mock LLM generation failed",
-                    Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
+        val created = new CompletableFuture<MockHttpResponse>();
+        val existing = inFlight.putIfAbsent(memoKey.requestHash(), created);
+
+        if (existing != null) {
+            MockHttpResponse shared;
+            try {
+                shared = existing.join();
+            } catch (CompletionException e) {
+                val cause = e.getCause();
+                writeGenerationFailure(
+                        exchange,
+                        request,
+                        cause != null ? cause : e);
+                return;
+            }
             recordInteraction(
                     request.method(),
                     request.path(),
                     request.queryParams(),
                     request.headers(),
                     request.body(),
-                    diagnostic,
-                    InteractionSource.GENERATION_FAILED);
-            writeResponse(exchange, request.method(), diagnostic);
+                    shared,
+                    InteractionSource.MEMO_HIT);
+            writeResponse(exchange, request.method(), shared);
             return;
         }
 
-        memoStore.put(memoKey, generated, overwrite);
+        try {
+            if (memoStore.lookup(memoKey) instanceof MemoLookup.Hit hit) {
+                created.complete(hit.response());
+                recordInteraction(
+                        request.method(),
+                        request.path(),
+                        request.queryParams(),
+                        request.headers(),
+                        request.body(),
+                        hit.response(),
+                        InteractionSource.MEMO_HIT);
+                writeResponse(exchange, request.method(), hit.response());
+                return;
+            }
+
+            MockHttpResponse generated;
+            try {
+                generated = Objects.requireNonNull(generator).generate(upstream.name(), endpoint, request);
+            } catch (RuntimeException e) {
+                created.completeExceptionally(e);
+                writeGenerationFailure(exchange, request, e);
+                return;
+            }
+
+            memoStore.put(memoKey, generated, overwrite);
+            created.complete(generated);
+            recordInteraction(
+                    request.method(),
+                    request.path(),
+                    request.queryParams(),
+                    request.headers(),
+                    request.body(),
+                    generated,
+                    InteractionSource.GENERATED);
+            writeResponse(exchange, request.method(), generated);
+        } catch (RuntimeException | Error t) {
+            if (!created.isDone()) {
+                created.completeExceptionally(t);
+            }
+            throw t;
+        } finally {
+            inFlight.remove(memoKey.requestHash(), created);
+        }
+    }
+
+    private void writeGenerationFailure(
+            HttpExchange exchange,
+            MockHttpRequest request,
+            Throwable error) throws IOException {
+        log.warn("Mock LLM generation failed for upstream '{}' ({} {}): {}",
+                upstream.name(), request.method(), request.path(), error.getMessage());
+        val diagnostic = diagnosticResponse(
+                502,
+                "Mock LLM generation failed",
+                Objects.toString(error.getMessage(), error.getClass().getSimpleName()));
         recordInteraction(
                 request.method(),
                 request.path(),
                 request.queryParams(),
                 request.headers(),
                 request.body(),
-                generated,
-                InteractionSource.GENERATED);
-        writeResponse(exchange, request.method(), generated);
+                diagnostic,
+                InteractionSource.GENERATION_FAILED);
+        writeResponse(exchange, request.method(), diagnostic);
     }
 
     private void recordInteraction(

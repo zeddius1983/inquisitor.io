@@ -91,21 +91,26 @@ public record MemoKey(
         val relevantHeaders = extractRelevantHeaders(endpoint, request.headers());
         val canonicalBody = canonicalizeBody(request.body(), jsonMapper);
 
-        val requestPayload = new StringBuilder()
-                .append("upstream=").append(normalizedUpstream).append('\n')
-                .append("endpoint=").append(endpoint.id()).append('\n')
-                .append("method=").append(normalizedMethod).append('\n')
-                .append("path=").append(normalizedPath).append('\n')
-                .append("query=").append(sortedQuery).append('\n')
-                .append("headers=").append(relevantHeaders).append('\n')
-                .append("body=").append(canonicalBody == null ? "<null>" : canonicalBody);
+        val requestPayload = serializeCanonicalJson(
+                jsonMapper,
+                List.of(
+                        normalizedUpstream,
+                        endpoint.id(),
+                        normalizedMethod,
+                        normalizedPath,
+                        sortedQuery,
+                        relevantHeaders,
+                        canonicalBody == null ? Map.of("nullBody", true) : Map.of("body", canonicalBody)));
 
         val normalizedSchema = responseSchemaJson == null
                 ? "<untyped>"
                 : canonicalizeJsonOrRaw(responseSchemaJson, jsonMapper);
-        val contractPayload = "rule=" + normalizeWhitespaceLines(endpoint.rule())
-                + "\ntype=" + (endpoint.responseType() == null ? "<none>" : endpoint.responseType().getName())
-                + "\nschema=" + normalizedSchema;
+        val contractPayload = serializeCanonicalJson(
+                jsonMapper,
+                List.of(
+                        normalizeWhitespaceLines(endpoint.rule()),
+                        endpoint.responseType() == null ? "<none>" : endpoint.responseType().getName(),
+                        normalizedSchema));
 
         return new MemoKey(
                 normalizedUpstream,
@@ -115,8 +120,16 @@ public record MemoKey(
                 sortedQuery,
                 relevantHeaders,
                 canonicalBody,
-                sha256Hex(requestPayload.toString()),
+                sha256Hex(requestPayload),
                 sha256Hex(contractPayload));
+    }
+
+    private static String serializeCanonicalJson(JsonMapper jsonMapper, Object structuredValue) {
+        try {
+            return jsonMapper.writeValueAsString(structuredValue);
+        } catch (JacksonException e) {
+            throw new IllegalStateException("Failed to serialize canonical memo key payload", e);
+        }
     }
 
     static String normalizePath(String rawPath) {

@@ -23,8 +23,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.inquisitor.mock.InteractionRecorder;
@@ -215,6 +219,103 @@ class JdkHttpMockServerTest {
                     HttpResponse.BodyHandlers.ofString());
             assertThat(stale.statusCode()).isEqualTo(502);
             assertThat(stale.body()).contains("Stale mock cassette");
+        }
+    }
+
+    @Test
+    void concurrentIdenticalMissesCoalesceIntoSingleGeneratorCall() throws Exception {
+        val upstream = MockUpstream.http("fx")
+                .get("/rates/{base}/{quote}", FxRateResponse.class, "Return spot FX rate")
+                .build();
+
+        val generatorStarted = new CountDownLatch(1);
+        val releaseGenerator = new CountDownLatch(1);
+        val callCount = new AtomicInteger();
+
+        MockResponseGenerator generator = (upstreamName, endpoint, request) -> {
+            int n = callCount.incrementAndGet();
+            generatorStarted.countDown();
+            try {
+                releaseGenerator.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return MockHttpResponse.json(
+                    200,
+                    mapper.readTree("{\"base\":\"USD\",\"quote\":\"EUR\",\"rate\":0.9" + n + "}"));
+        };
+
+        val recorder = new InteractionRecorder();
+        try (val server = new JdkHttpMockServer(
+                upstream,
+                new InMemoryMemoStore(),
+                MissPolicy.GENERATE,
+                generator,
+                recorder).start()) {
+
+            val req = HttpRequest.newBuilder(URI.create(server.baseUrl() + "/rates/USD/EUR"))
+                    .GET()
+                    .build();
+
+            val future1 = httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString());
+            assertThat(generatorStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // Send second identical request while the first is still inside generator.generate(...)
+            val future2 = httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString());
+            Thread.sleep(50);
+            releaseGenerator.countDown();
+
+            CompletableFuture.allOf(future1, future2).get(5, TimeUnit.SECONDS);
+            val res1 = future1.get();
+            val res2 = future2.get();
+
+            assertThat(callCount.get()).isEqualTo(1);
+            assertThat(res1.statusCode()).isEqualTo(200);
+            assertThat(res2.statusCode()).isEqualTo(200);
+            assertThat(res1.body()).isEqualTo(res2.body());
+            assertThat(recorder.interactions()).extracting(RecordedInteraction::source)
+                    .containsExactlyInAnyOrder(InteractionSource.GENERATED, InteractionSource.MEMO_HIT);
+        }
+    }
+
+    @Test
+    void malformedCassetteReturnsHttp500DiagnosticInsteadOfClosingStream(@TempDir Path cassetteDir)
+            throws Exception {
+        val upstream = MockUpstream.http("fx")
+                .get("/rates/{base}/{quote}", FxRateResponse.class, "Return spot FX rate")
+                .build();
+        val store = new FileCassetteMemoStore(cassetteDir);
+
+        try (val recorderServer = new JdkHttpMockServer(
+                upstream,
+                store,
+                MissPolicy.GENERATE,
+                (u, ep, req) -> MockHttpResponse.json(
+                        200,
+                        mapper.readTree("{\"base\":\"USD\",\"quote\":\"EUR\",\"rate\":0.92}")),
+                new InteractionRecorder()).start()) {
+            httpClient.send(
+                    HttpRequest.newBuilder(URI.create(recorderServer.baseUrl() + "/rates/USD/EUR")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+        }
+
+        // Corrupt the recorded cassette file on disk
+        try (val files = Files.walk(cassetteDir)) {
+            val cassetteFile = files.filter(Files::isRegularFile).findFirst().orElseThrow();
+            Files.writeString(cassetteFile, "{ corrupted-json");
+        }
+
+        try (val replayServer = new JdkHttpMockServer(
+                upstream,
+                store,
+                MissPolicy.FAIL,
+                null,
+                new InteractionRecorder()).start()) {
+            val res = httpClient.send(
+                    HttpRequest.newBuilder(URI.create(replayServer.baseUrl() + "/rates/USD/EUR")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(res.statusCode()).isEqualTo(500);
+            assertThat(res.body()).contains("Internal mock server error");
         }
     }
 }
