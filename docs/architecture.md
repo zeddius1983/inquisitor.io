@@ -105,5 +105,5 @@ The demo (`io.inquisitor.demo`) is a conventional layered Spring Boot 4 service:
   a Testcontainer supplied by `inquisitor-demo-db-starter` before Spring Boot's
   `DataSourceAutoConfiguration` runs, so no manual setup is required.
 
-Every `package-info.java` is `@NullMarked` (JSpecify). Code style is governed by
-the `java-developer` skill (`.agents/skills/java-developer/SKILL.md`).
+Every `package-info.java` is `@NullMarked` (JSpecify). Code style and framework
+conventions live in [../AGENTS.md](../AGENTS.md).

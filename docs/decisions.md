@@ -564,5 +564,5 @@ see [roadmap.md](roadmap.md); for stable repo context see
   This keeps extension contracts separate from parser, table, and logging-framework
   implementation.
 
-> Conventions for code style live in the `java-developer` skill, not here. This
+> Conventions for code style live in [../AGENTS.md](../AGENTS.md), not here. This
 > file records project-specific decisions only.
