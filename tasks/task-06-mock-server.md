@@ -1,186 +1,307 @@
 # Task 06 — `inquisitor-mock`: LLM-authored dependency mocks
 
 Stub the **third-party dependencies the app under test (AUT) calls outward** —
-an FX-rate feed, an account-state service, an asset-search API — for the duration
-of a scenario (and for local dev). The distinguishing idea: mocks are **authored
-in natural language / typed rules and materialised by an LLM**, not hand-coded
-stub matchers. HTTP first; JMS, Kafka and other transports later behind the same
-core.
+an FX-rate feed, a compliance-reporting API, an asset-search service — for both
+local development (`bootRun`) and scenario suites (`@Harness` / `ScenarioExecutor`).
+Mocks are **authored in natural language + a Java response type and materialised
+by an LLM**, stabilized with canonical-request memoization, and replayable from
+committed cassettes with zero LLM calls in CI.
 
-> Status: **🧭 design outline** — captured from a 2026-07-16 design discussion.
-> Not scheduled; the roadmap gate ("decide the mock-server design first") is what
-> this document exists to close. MVP shape is settled (**live + memo**); the
-> deterministic mode is sketched, not committed.
+> Status: **🚧 in progress — Phase 1 (`inquisitor-mock` core) implemented (2026-12-16); Phases 2 & 3 pending.** Design notes and
+> trade-offs live in [`docs/notes-mock-server.md`](../docs/notes-mock-server.md).
+> Modules `inquisitor-mock` and `inquisitor-mock-starter` remain unpublished /
+> experimental until validated end to end (`docs/decisions.md`).
 
-## Why not WireMock (the motivation)
+## Why (and why not WireMock)
 
-WireMock/MockServer handle a simple endpoint fine, but the per-case stubbing
-**doesn't scale**: every new account-state, every new scenario, is another
-`stubFor(...)` with path matchers, priorities and response templates — a lot of
-hand-written, bug-prone code that must change for each new case. A rich search
-endpoint (`/assets?types=…&minPrice=…&page=…`) multiplies this. The value of
-`inquisitor-mock` is **not** a stub engine — it's authoring mocks the same way
-scenarios are authored (natural language an LLM interprets), plus integration
-with the Spring wiring and the evaluation trace. If it were only an embedded stub
-server, consumers should use WireMock and this module shouldn't exist.
+WireMock/MockServer handle fixed stubs fine, but per-case stubbing doesn't scale:
+every new scenario or filter combination becomes another `stubFor(...)` with
+path/query matchers, priorities, and hardcoded JSON templates. The value of
+`inquisitor-mock` is **not** another static matcher DSL — it is:
 
-## The core idea
+1. **Authoring dependency behavior in natural language + Java types**, matching how
+   Inquisitor scenarios are authored.
+2. **Lifecycle separation**: explore live with an LLM locally (`on-miss: generate`),
+   persist responses to reviewed cassette files, and run deterministic CI tests
+   offline (`on-miss: fail`, zero LLM required).
+3. **Zero-config Spring wiring + harness/evaluation integration**: each mock
+   upstream binds an ephemeral port, injects its base URL into the AUT's properties
+   automatically, and exposes recorded outbound calls to the actor and evaluation
+   judge.
 
-Declare a mock by endpoint signature + a rule, e.g.:
+---
+
+## Core Design & Resolved Sharp Edges
+
+### 1. Authoring API: Fluent Java `@Bean` DSL + YAML lifecycle policy
+
+Code owns **types and rules** (compile-time safe, refactor-friendly, IDE-navigable);
+`application.yml` owns **runtime policy** (storage, miss behavior, mock LLM config).
 
 ```java
-mock(get("http://host:8080/accounts/{id}/state"), """
-    Return { "id": {id}, "state": {state} }
-    where {state} is FROZEN for ids 5, 8, 12; SUSPENDED for 88, 15, 99; ACTIVE otherwise
-    """, AccountStatus.class);   // typed → structured output, schema-checked
+@Configuration(proxyBeanMethods = false)
+@Profile({"local", "unitTest"})
+class DemoMocksConfig {
+
+    @Bean
+    MockUpstream fxUpstream() {
+        return MockUpstream.http("fx")
+                .bindUrlTo("demo.fx.base-url")
+                .endpoint(HttpMethod.GET, "/rates/{base}/{quote}", FxRateResponse.class, """
+                    Return realistic spot FX rates for standard 3-letter ISO-4217 currency pairs
+                    (for example USD/EUR around 0.92, EUR/USD around 1.09, USD/GBP around 0.79).
+                    Ensure base and quote in the response match the path variables.
+                    Return HTTP 404 if either currency code is unknown or not 3 uppercase letters.
+                    """)
+                .build();
+    }
+
+    @Bean
+    MockUpstream complianceUpstream() {
+        return MockUpstream.http("compliance")
+                .bindUrlTo("demo.compliance.base-url")
+                .endpoint(HttpMethod.POST, "/reports/large-transfer", ComplianceReceipt.class, """
+                    Accept transfer reports with amount >= 10000 and return HTTP 201 with status
+                    "ACCEPTED" and a deterministic receiptId derived from the transferId.
+                    Return HTTP 400 if transferId is blank or amount is negative.
+                    """)
+                .build();
+    }
+}
 ```
 
-The LLM turns the rule into responses. **Determinism is the whole design
-tension** — a mock is meant to be the *trustworthy* part of a test, so an LLM in
-the request path makes the fixture itself stochastic (a flaky mock → false red
-tests → the suite loses trust). The resolution is a quality ladder selected by
-use case, all from one authored rule.
+### 2. HTTP transport: JDK `HttpServer` + virtual threads (`inquisitor-mock`)
 
-## Endpoint shapes (drives which mode fits)
+- Built on `com.sun.net.httpserver.HttpServer` (`jdk.httpserver`) bound to
+  `127.0.0.1` port `0` (one ephemeral port per `MockUpstream`, so the AUT calls
+  clean root paths like `/rates/USD/EUR` with no prefix rewriting) and backed by
+  `Executors.newVirtualThreadPerTaskExecutor()`.
+- **Why `jdk.httpserver`:** zero external dependencies, <2 ms startup/shutdown,
+  no Servlet/Jetty/Netty/Kotlin classpath bloat, and no Jackson 2 transitive clash
+  with Spring Boot 4's Jackson 3 (`tools.jackson`).
+- Path-template matching (`/rates/{base}/{quote}`) extracts path variables cleanly
+  without requiring Spring MVC on the `inquisitor-mock` classpath.
 
-| Shape | Example | Natural materialisation |
-|---|---|---|
-| **Lookup / scalar** | account state by id, FX rate by pair | LLM selects from a small fixed set; trivial |
-| **Collection / search** | `/assets?…` (filters + pagination) | LLM selects the matching subset from a corpus; code paginates |
-| **Generative** | "fraud score from free-text description" | genuinely live per-request LLM |
+### 3. Response envelope vs. typed 2xx body (`MockHttpResponse`)
 
-## Serving modes — MVP is **live + memo**
+A mock rule must be able to return non-2xx statuses (`404`, `400`, `429`, `503`)
+even when the endpoint declares a 2xx Java type like `FxRateResponse.class`.
 
-Determinism requirement depends on the use case, so don't force one mode:
+- Materialized envelope:
+  `record MockHttpResponse(int status, Map<String, String> headers, @Nullable JsonNode body)`
+- **Schema validation rule:**
+  - When `status` is `2xx` (other than `204 No Content`) and `responseType` is
+    present: `body` MUST deserialize cleanly into `responseType` via Jackson 3
+    (`ObjectMapper`). The prompt includes the JSON Schema generated for
+    `responseType`.
+  - When `status >= 400` or `status == 204`: `body` is **not** forced into
+    `responseType` (may be `null` or an error JSON object / RFC 9457
+    `ProblemDetail`).
+- **Materialization & bounded repair:** following Task 16's lesson on open models,
+  materialize the envelope via a `respond(status, headers, body)` tool call (or
+  JSON-schema structured response) and validate locally. If deserialization into
+  `responseType` fails on a `2xx` status, perform **at most 1 repair turn** feeding
+  the validation error back to the mock model before failing with a clear mock
+  diagnostic.
 
-- **Local dev / exploration** (the motivating case — "run my service and poke at
-  asset search, get something meaningful back"): determinism barely matters. Live
-  is the right, simpler call — infinite plausible data, no fixture maintenance,
-  **no engine to build.**
-- **CI assertions** (a scenario asserts "search apple → AAPL"): a flaky mock
-  corrupts the signal; determinism matters. Needs a freeze/compiled path.
+### 4. Separation of Strategy and Lifecycle (`MemoStore`)
 
-**MVP = live + structured output + persistent memoization:**
+- **Strategy (MVP):** Live LLM generation (`GenerativeResponder`). Corpus selection
+  is deferred until live + cassette replay is measured in practice.
+- **Lifecycle policy (`inquisitor.mock.*`):**
 
-1. Embedded server per endpoint template → bind path/query/body to a variable map.
-2. Prompt the **mock model** (configured independently of actor and judge — a
-   self-authored environment is circular) with the rule + item schema + bound
-   request → **structured output** (`.entity(Type.class)` / JSON-schema
-   constrained). Shape is then guaranteed; only *values* can drift.
-3. **Memoize by (endpoint, normalized request).** First hit → LLM; thereafter
-   served from cache. Gives intra-run stability (paging, retries, repeats) for
-   free — and **persisting the cache across runs is the organic snapshot** (the
-   seed of determinism with almost no new code).
+  | Preset | `memo.storage` | `on-miss` | Behavior |
+  |---|---|---|---|
+  | Live + session memo (default) | `memory` | `generate` | Calls mock LLM on first hit; caches in memory for server lifetime |
+  | Live + persistent memo / record | `file` | `generate` | Reads cassette on hit; generates & writes cassette file on miss |
+  | Replay-only (CI) | `file` | `fail` | Serves from committed cassettes only; **never instantiates/calls an LLM**; fails loudly on miss or stale fingerprint |
 
-## The corpus-selection hybrid (the determinism story, deferred)
+- **Canonical request key:**
+  - `upstream` name + HTTP `method` + normalized `path`
+  - sorted query-parameter multimap
+  - headers explicitly opted into matching (`matchHeaders(...)`, empty by default so
+    incidental headers like `User-Agent`, `Host` with random port, or trace headers
+    never bust cassettes)
+  - canonicalized JSON request body (sorted object keys) or UTF-8 text
+  - SHA-256 **contract fingerprint** of `(normalized rule text + responseType JSON schema)`
+    so editing a rule or Java record flags stale cassette entries instead of
+    silently replaying outdated fixtures.
+- Existing cassette files are never silently overwritten on a hit; stale-fingerprint
+  entries fail clearly in `on-miss: fail` mode.
 
-Rather than an LLM generating values live (value hallucination — the scariest
-flakiness) **or** a hand-written filtering engine (a lot of bug-prone code):
+### 5. Zero-config URL wiring into the AUT (`inquisitor-mock-starter`)
 
-- **A fixed, human-vetted corpus in a file** (e.g. `fx-rates.json`,
-  `assets.json`) — well-formed, coherent data. The corpus may be **LLM-generated
-  offline, then reviewed and committed** (LLM does content generation, its
-  strength, offline; a human vets once; hallucination is gone permanently).
-- **The LLM does *selection*** — "which items from this corpus match this
-  request" — returning the matching subset. This keeps the author's idea intact:
-  *no filter engine, no query-plan DSL to write.*
+Unlike `DemoDbAutoConfiguration` (which relies on Boot's `JdbcConnectionDetails`),
+arbitrary user HTTP clients (`@ImportHttpServices`, `@ConfigurationProperties`,
+`@Value("${demo.fx.base-url}")`) resolve directly from the Spring `Environment`.
 
-This removes the worst flakiness (invented values/shape) and is **solid as-is for
-lookup / exact-match** endpoints (FX pair, state by id — selection is trivial).
+- `MockUpstream` servers start early via a lifecycle manager bean initialized from
+  a `DynamicPropertyRegistrar` / early `ConfigurableEnvironment` property source
+  (`inquisitorMockUpstreams`) **before** `@ConfigurationProperties` and
+  `@ImportHttpServices` bind each `bindUrlTo(...)` property.
+- Works identically in `./gradlew :inquisitor-demo:bootRun` (`local` profile),
+  regular `@SpringBootTest` JUnit tests, and `@Harness` scenario suites.
 
-**Caveat for collection/search:** selecting from a corpus keeps the LLM in the
-two seats it is *worst* at — multi-predicate boolean filtering and, especially,
-**pagination + counts + sort arithmetic** (which also needs cross-request
-coherence: `page 0` and `page 1` must agree on `totalElements`). So for
-collection endpoints, split by tool strength:
+### 6. Strict module independence + `@ConditionalOnClass` harness/evaluation bridge
 
-- **LLM selects** the matching set from the corpus (no filter engine — the
-  author's idea).
-- **~30 lines of generic, endpoint-agnostic code** does sort + paginate + count +
-  envelope. Tiny, not the "lot of code" a full query engine would be, and it
-  makes paging coherent by construction — lifting the residual flakiness out of
-  the LLM's hands where it's weakest and code is perfect.
+`inquisitor-mock` has **zero dependency on `inquisitor-harness`** (so consumers can
+run mocks in `bootRun` or non-Inquisitor `@SpringBootTest` tests without pulling the
+test harness onto the runtime classpath).
 
-The full "corpus + query-plan interpreter" (LLM infers a declarative
-param→predicate plan, a fixed engine executes it — fully deterministic *and*
-coherent) stays a **later "freeze for CI" mode**, added only when an assertion
-scenario needs cross-request consistency that memo can't give.
+- Every `MockUpstream` records all inbound calls into an `InteractionRecorder`
+  (`upstream`, `method`, `path`, `query`, redacted headers, request `body`, response
+  `status`, response `body`, `cacheHit` vs `generated`, timestamp).
+- When `inquisitor-harness` is present on the classpath
+  (`@ConditionalOnClass(ScenarioExecutionCallback.class)`), `inquisitor-mock-starter`
+  activates two automatic bridges:
+  1. **`MockInteractionsTool` (`ToolCallback` bean — `mockInteractions`):** lets the
+     actor query recorded outbound calls made by the AUT (filtered by `upstream`,
+     optional `method` and `pathPrefix`). Because it is a `ToolCallback` bean,
+     `inquisitor-harness-evaluation-starter`'s `RecordingToolCallback` automatically
+     records its calls and payloads into the judge's `ToolCallRecord` trace — zero
+     coupling between `inquisitor-mock` and `inquisitor-harness-evaluation`.
+  2. **Scenario-boundary spy reset (`ScenarioExecutionCallback`):** clears
+     `InteractionRecorder` on `scenarioStarted(...)` (not JUnit `@BeforeEach`, which
+     would wipe calls between `@Scenario` `@TestTemplate` step invocations!) while
+     keeping `MemoStore` intact across scenarios.
 
-## Architecture — transport-agnostic from day one
+### 7. Independent Mock LLM configuration
 
-HTTP is the first binding, not the design centre, so JMS/Kafka slot in without a
-rewrite:
+```yaml
+inquisitor:
+  mock:
+    enabled: true
+    on-miss: generate              # generate (default) | fail (replay-only, no LLM needed)
+    memo:
+      storage: memory              # memory (default) | file
+      directory: build/inquisitor/mock-cassettes
+    llm:
+      model: ${INQUISITOR_MOCK_MODEL:}
+      base-url: ${INQUISITOR_MOCK_BASE_URL:}   # falls back to spring.ai.openai.base-url
+      api-key: ${INQUISITOR_MOCK_API_KEY:}     # falls back to spring.ai.openai.api-key
+```
 
-- **`Channel`** — inbound binding (HTTP endpoint template now; JMS queue / Kafka
-  topic later).
-- **`Rule`** — the NL text or typed spec + its materialisation strategy
-  (live / memo / corpus-select).
-- **`Responder`** — resolves a bound request to a response; transport-independent.
+- Uses a dedicated, isolated `ChatClient` (no shared chat memory or harness/judge
+  advisors).
+- When `on-miss: fail`, no `OpenAiChatModel` / `ChatClient` is required or created.
+- When `inquisitor.mock.llm.{base-url,model}` are omitted in local `bootRun`, falls
+  back to `spring.ai.openai.*` so a developer with a single local model server can
+  still run out of the box, while multi-model setups point `INQUISITOR_MOCK_*` at an
+  independent model.
 
-The only transport-specific part is **request binding** — extracting the named
-variables the rule references (`{id}` from a path template; message
-key/headers/payload fields for Kafka). Get that seam right and new transports are
-new bindings, not new engines. Name the served upstreams (symmetric with the
-driving side's `HttpTargetRegistry`).
+---
 
-## Wiring (consistent with the repo)
+## Implementation Plan (Phased)
 
-Same mechanism `inquisitor-demo-db-starter` uses for Postgres: the mock starts on
-a random port and its autoconfiguration publishes each upstream's base-URL into
-the Spring `Environment` **before** the AUT's `@ConfigurationProperties` resolve,
-so e.g. `fx.api.url` points at the mock with zero manual config.
+### Phase 1 — `inquisitor-mock` core library
 
-## Spy → evaluation trace (the cross-module payoff)
+- Dependencies: `inquisitor.java-conventions` / Spring AI `ChatClient` + Jackson 3
+  (`tools.jackson`), `jdk.httpserver`, JSpecify `@NullMarked`. No Spring Boot
+  starter or `inquisitor-harness` dependency.
+- Domain & DSL (`io.inquisitor.mock`):
+  - `MockUpstream`, `MockEndpoint<T>`, `MockHttpRequest`, `MockHttpResponse`,
+    `RecordedInteraction`, `InteractionRecorder`.
+  - Path template matcher (`/rates/{base}/{quote}` → `Map<String, String> pathVars`).
+- Memoization & cassettes (`io.inquisitor.mock.memo`):
+  - `MemoKey` + canonical request normalizer + SHA-256 contract fingerprint.
+  - `MemoStore` interface with `InMemoryMemoStore` and `FileCassetteMemoStore`
+    (human-readable pretty-printed JSON files organized under `<directory>/<upstream>/`).
+  - `MissPolicy` (`GENERATE`, `FAIL`).
+- LLM responder (`io.inquisitor.mock.llm`):
+  - `MockResponseGenerator` interface + `LlmMockResponseGenerator` (`ChatClient`,
+    `respond` tool / schema prompt, Jackson 3 `2xx` body validation against
+    `responseType`, 1 bounded repair retry).
+- Embedded HTTP runtime (`io.inquisitor.mock.http`):
+  - `JdkHttpMockServer` managing `HttpServer` on `127.0.0.1:0` with virtual threads,
+    dispatching to `MockEndpoint` → `MemoStore` / `MockResponseGenerator` →
+    `InteractionRecorder`, returning clear `501`/`502` diagnostic JSON on unmatched
+    endpoints or replay-only cache misses.
+- Unit tests:
+  - Path/query/body canonicalization and fingerprint invalidation tests.
+  - `InMemoryMemoStore` and `FileCassetteMemoStore` round-trip, miss, and stale-hash
+    tests.
+  - `JdkHttpMockServerTest` with a stub `ChatModel` verifying live generation,
+    `2xx` schema repair retry, `404` non-typed error response, session memo hit
+    (LLM called once across repeated requests), replay-only miss failure, and
+    `InteractionRecorder` capture.
 
-The `Responder` records every inbound call. That unlocks assertions the actor
-**cannot make through the front door** — e.g. "a transfer over 10k must be
-reported to the compliance API." Recorded upstream calls can be:
+### Phase 2 — `inquisitor-mock-starter` & optional harness bridge
 
-- asserted by the actor via a tool (`mockReceivedRequests`), and/or
-- fed into the **evaluation trace**, so the judge verifies what the AUT *did to
-  its dependencies*, not just what it returned. This is the mock × evaluation
-  product — the strongest reason the module earns its place.
+- `MockProperties` (`@ConfigurationProperties("inquisitor.mock")`).
+- `InquisitorMockAutoConfiguration`:
+  - Starts a `JdkHttpMockServer` per `MockUpstream` bean and registers each
+    `bindUrlTo` property into `ConfigurableEnvironment` / `DynamicPropertyRegistrar`
+    before client beans bind.
+  - Configures the isolated mock `ChatClient` lazily / conditionally when
+    `on-miss=generate`.
+  - Cleanly stops servers on context close (`DisposableBean` / `SmartLifecycle`).
+- `@ConditionalOnClass` harness bridge (`MockHarnessBridgeConfiguration`):
+  - Registers `MockInteractionsTool` (`mockInteractions(upstream, method, pathPrefix)`)
+    as a `ToolCallback` bean.
+  - Registers `ScenarioExecutionCallback` clearing `InteractionRecorder` at
+    `scenarioStarted`.
+- Autoconfiguration tests (`ApplicationContextRunner`):
+  - URL property binding into an `@HttpExchange` / `@ConfigurationProperties` bean.
+  - Replay-only mode (`on-miss=fail`) starting and serving cassettes with **no**
+    `ChatModel` configured.
+  - Combined harness + evaluation starter test confirming `mockInteractions` calls
+    appear in the evaluation judge's `ToolCallRecord` trace.
 
-## Decisions
+### Phase 3 — `inquisitor-demo` showcase (FX + Compliance) & fault detection
 
-- **Live + memo is the MVP**; corpus-select and the full freeze/engine are
-  additive later modes, not competing architectures — one authored rule,
-  materialised differently per use case.
-- **Mock model is independent** of actor and judge (avoid circular self-authoring).
-- **Typed rules use structured output** so response shape is guaranteed.
-- **Code-declared `mock(...)` fluent API for v1**, not scenario-markdown grammar
-  (more deterministic, dodges the flexmark-parser cost); move rules into scenarios
-  later only if it earns it.
-- Not published to Maven Central yet (`docs/decisions.md`: mock modules stay
-  unpublished/experimental).
+1. **Outbound dependencies in `inquisitor-demo` main sources:**
+   - Flyway `V2__account_currency.sql`: adds `currency VARCHAR(3) NOT NULL DEFAULT 'USD'`
+     to `accounts` (default `USD` keeps all existing scenarios backward-compatible;
+     `CreateAccountRequest` accepts optional `currency`, defaulting to `"USD"`).
+   - `FxClient` (`@HttpExchange` + `@ImportHttpServices`, bound to
+     `${demo.fx.base-url}`): `GET /rates/{base}/{quote}` → `FxRateResponse`. Called
+     by `AccountServiceImpl.transfer(...)` when source and destination account
+     currencies differ (`credited = amount * rate`, rounded to 2 decimal places
+     `HALF_UP`).
+   - `ComplianceClient` (`@HttpExchange` + `@ImportHttpServices`, bound to
+     `${demo.compliance.base-url}`): `POST /reports/large-transfer` →
+     `ComplianceReceipt`. Called by `AccountServiceImpl.transfer(...)` when debit
+     `amount >= 10000.00`.
+2. **Zero-config mocks for `bootRun` and tests:**
+   - Wire `inquisitor-mock-starter` + `DemoMocksConfig` (`fxUpstream` and
+     `complianceUpstream`) so `./gradlew :inquisitor-demo:bootRun` works locally
+     with zero manual upstream setup, and committed cassettes under
+     `src/test/resources/mock-cassettes/` enable deterministic CI tests.
+3. **Scenarios (`explicit`, `cucumber`, `intent`) & Fault Detection:**
+   - `cross-currency-transfer.md`: opens a `USD` account and a `EUR` account,
+     transfers USD → EUR, verifies source debited in USD and destination credited
+     at the FX-converted EUR amount.
+   - `large-transfer-reports-compliance.md`: executes a transfer ≥ `10000.00` (and
+     a smaller transfer < `10000.00`), verifies via `mockInteractions` that the
+     compliance API received a report only for the large transfer.
+   - `Bug.COMPLIANCE_REPORT_SKIPPED` in `BuggyAccountServiceImpl` /
+     `AccountServiceRouter`, wired into `FaultDetectionSuiteTest` and
+     `FaultDetectionTests`.
+   - Regular JUnit integration test (`DemoMockCassetteReplayTest`, ungated, runs in
+     `./gradlew check`) exercising cross-currency transfer + compliance webhook in
+     `on-miss: fail` replay-only mode with zero live LLM needed.
 
-## Deferred / out of scope
+---
 
-- **Stateful / sequenced mocks** (503-then-200 for retry testing; "FROZEN until a
-  transfer, then ACTIVE") — expressible in NL but needs the responder to carry
-  state; don't let the `Responder` abstraction preclude it. v2.
-- **Mutable corpus** (POST an order → later GET reflects it) — the query-over-
-  dataset model extends to it (writes mutate the in-memory dataset). v2.
-- **JMS / Kafka / other transports** — the reason the core is transport-agnostic,
-  but HTTP ships first.
-- **Full query-plan interpreter** (the deterministic "freeze" engine) — only when
-  a CI assertion needs cross-request coherence.
+## Deferred / Out of Scope (v2+)
 
-## Open questions
+- **Fixed-corpus selection** (`matchingIds` + deterministic pagination/sort) —
+  layered on once the live + cassette MVP is proven (`docs/notes-mock-server.md`).
+- **Stateful / sequenced mocks** (503-then-200 retry sequences; mutable datasets).
+- **Non-HTTP transports** (JMS / Kafka) — `MemoStore`, `MockResponseGenerator`, and
+  `InteractionRecorder` stay transport-clean so messaging runtimes can reuse them
+  later.
+- **Maven Central publishing** of `inquisitor-mock*` — remains opt-out until API
+  settles.
 
-- Demo dependency to make this concrete: add an FX-rate + account-state (and
-  later asset-search) upstream to `inquisitor-demo` so the mock has a real
-  consumer, mirroring how the demo grounds every other module.
-- Corpus authoring ergonomics: hand-written vs. the offline-LLM-generate-then-
-  review flow — which to build first.
-- How memo persistence is keyed/stored (per-scenario file? shared snapshot dir?)
-  and how "freeze" is triggered.
+## Verification
 
-## Verification (when built)
-
-- `./gradlew build` green with the new modules.
-- `:inquisitor-demo:bootRun` locally → the AUT's FX/state/asset-search calls hit
-  the mock and get meaningful, well-formed responses with varied
-  pages/types/empties, no real upstream.
-- A scenario asserting an outbound side effect (compliance call) passes via the
-  spy/trace path.
+- `./gradlew build` green across all modules (including ungated cassette replay
+  integration tests in `inquisitor-demo`).
+- `./gradlew :inquisitor-demo:bootRun` starts cleanly under `local` profile and
+  serves cross-currency transfers + large-transfer compliance calls against the
+  embedded mocks.
+- Live `@Harness` + judge run (`ExplicitScenarioSuiteTest`, `CucumberScenarioSuiteTest`,
+  `IntentScenarioSuiteTest`, `FaultDetectionSuiteTest`) passes the new FX and
+  compliance scenarios with `GROUNDED` evaluations and catches
+  `COMPLIANCE_REPORT_SKIPPED`.
