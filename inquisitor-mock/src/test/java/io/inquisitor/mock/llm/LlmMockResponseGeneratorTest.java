@@ -1,0 +1,164 @@
+/*
+ * Copyright 2026 the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.inquisitor.mock.llm;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import io.inquisitor.mock.MockEndpoint;
+import io.inquisitor.mock.MockGenerationException;
+import io.inquisitor.mock.MockHttpRequest;
+import lombok.val;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+
+class LlmMockResponseGeneratorTest {
+
+    record FxRateResponse(String base, String quote, BigDecimal rate, @Nullable String note) {
+    }
+
+    private static final MockEndpoint FX_ENDPOINT = new MockEndpoint(
+            "GET",
+            "/rates/{base}/{quote}",
+            FxRateResponse.class,
+            "Return { \"base\": {base}, \"quote\": {quote}, \"rate\": 0.92 } or 404 if unknown.",
+            Set.of());
+
+    private static final MockHttpRequest SAMPLE_REQUEST = new MockHttpRequest(
+            "GET",
+            "/rates/USD/EUR",
+            Map.of("base", "USD", "quote", "EUR"),
+            Map.of(),
+            Map.of(),
+            null);
+
+    @Test
+    void parsesValidFencedJsonEnvelopeAndHandlesLiteralBracesInRules() {
+        val model = new ScriptedChatModel("""
+                ```json
+                {
+                  "status": 200,
+                  "headers": { "X-Rate-Source": "spot" },
+                  "body": { "base": "USD", "quote": "EUR", "rate": 0.92 }
+                }
+                ```
+                """);
+        val generator = new LlmMockResponseGenerator(ChatClient.create(model));
+
+        val response = generator.generate("fx", FX_ENDPOINT, SAMPLE_REQUEST);
+
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.headers()).containsEntry("X-Rate-Source", "spot");
+        assertThat(response.body()).isNotNull();
+        assertThat(response.body().get("rate").decimalValue()).isEqualByComparingTo("0.92");
+        assertThat(model.prompts).hasSize(1);
+    }
+
+    @Test
+    void allowsNon2xxErrorResponseOnTypedEndpointWithoutForcing2xxSchema() {
+        val model = new ScriptedChatModel("""
+                {
+                  "status": 404,
+                  "headers": {},
+                  "body": { "error": "Unknown currency ZZZ", "status": 404 }
+                }
+                """);
+        val generator = new LlmMockResponseGenerator(ChatClient.create(model));
+
+        val response = generator.generate("fx", FX_ENDPOINT, SAMPLE_REQUEST);
+
+        assertThat(response.status()).isEqualTo(404);
+        assertThat(response.body()).isNotNull();
+        assertThat(response.body().get("error").asString()).isEqualTo("Unknown currency ZZZ");
+        assertThat(model.prompts).hasSize(1);
+    }
+
+    @Test
+    void repairsMissingRequiredRecordFieldOrUnwrappedBodyInOneRetry() {
+        // Attempt 1 omits required non-@Nullable 'rate'; Attempt 2 fixes it.
+        val model = new ScriptedChatModel(
+                """
+                {
+                  "status": 200,
+                  "headers": {},
+                  "body": { "base": "USD", "quote": "EUR" }
+                }
+                """,
+                """
+                {
+                  "status": 200,
+                  "headers": {},
+                  "body": { "base": "USD", "quote": "EUR", "rate": 0.92 }
+                }
+                """);
+        val generator = new LlmMockResponseGenerator(ChatClient.create(model));
+
+        val response = generator.generate("fx", FX_ENDPOINT, SAMPLE_REQUEST);
+
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.body()).isNotNull();
+        assertThat(response.body().get("rate").decimalValue()).isEqualByComparingTo("0.92");
+        assertThat(model.prompts).hasSize(2);
+        assertThat(model.prompts.get(1).getInstructions().getLast().getText())
+                .contains("missing required non-null field 'rate'");
+    }
+
+    @Test
+    void failsCleanlyWhenRepairBudgetIsExhausted() {
+        val model = new ScriptedChatModel(
+                "{\"base\":\"USD\",\"quote\":\"EUR\",\"rate\":0.92}",
+                "{\"status\":200,\"body\":{\"base\":\"USD\",\"quote\":\"EUR\",\"unknownField\":1}}");
+        val generator = new LlmMockResponseGenerator(ChatClient.create(model));
+
+        assertThatThrownBy(() -> generator.generate("fx", FX_ENDPOINT, SAMPLE_REQUEST))
+                .isInstanceOf(MockGenerationException.class)
+                .hasMessageContaining("attempt 1:")
+                .hasMessageContaining("attempt 2:");
+        assertThat(model.prompts).hasSize(2);
+    }
+
+    private static final class ScriptedChatModel implements ChatModel {
+
+        private final Deque<String> replies = new ArrayDeque<>();
+        private final List<Prompt> prompts = new ArrayList<>();
+
+        ScriptedChatModel(String... scriptedReplies) {
+            replies.addAll(List.of(scriptedReplies));
+        }
+
+        @Override
+        public ChatResponse call(Prompt prompt) {
+            prompts.add(prompt);
+            val next = replies.isEmpty() ? "" : replies.removeFirst();
+            return new ChatResponse(List.of(new Generation(new AssistantMessage(next))));
+        }
+    }
+}

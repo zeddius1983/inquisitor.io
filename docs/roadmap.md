@@ -36,7 +36,7 @@ The authoritative status is git history + this table.
 | 20 | Tool argument validation (`ToolErrors`), actor retries, provider tool recording (`ToolCallbackDecorator`), judge retry/encoding rules | ✅ done (`tasks/task-20-tool-argument-validation.md`) |
 | 21 | Give the evaluation judge the actor's tool descriptions (`ToolCatalog`) | 📝 proposed (`tasks/task-21-judge-sees-tool-descriptions.md`) |
 | 22 | Reject percent-encoded paths in `httpRequest` | 📝 proposed (`tasks/task-22-reject-percent-encoded-paths.md`) |
-| 06 | `inquisitor-mock` + `inquisitor-mock-starter` — LLM-authored dependency mocks | 🧭 design outlined, not started (`tasks/task-06`) |
+| 06 | `inquisitor-mock` + `inquisitor-mock-starter` — LLM-authored dependency mocks | 🚧 in progress — Phase 1 (`inquisitor-mock` core) done; starter + demo showcase pending (`tasks/task-06-mock-server.md`) |
 
 ## Now
 
